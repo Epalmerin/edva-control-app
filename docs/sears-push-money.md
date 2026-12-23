@@ -73,9 +73,33 @@ Administración revisa, aprueba o cancela con motivo antes del pago; los registr
 pagados no pueden cancelarse ni pagarse por segunda vez. Una corrección de venta
 vinculada requiere cancelar el incentivo y registrar una nueva venta; el registro
 original se conserva. No se ejecutan transferencias: después de hacer el pago,
-se registra su referencia. Excel separa detalle y vendedores aprobados por pagar;
-el archivo contiene datos confidenciales y debe quedar bajo administración.
-No se backfillan ventas históricas.
+se registra su referencia. No se backfillan ventas históricas.
+
+### Acumulado por tienda y vendedor
+
+La pestaña Acumulado consulta todas las fechas por defecto. El mes es opcional y
+filtra la fecha de venta (no la fecha de transferencia); no hay filtro de
+quincena. El filtro de sucursal aplica a todo el resumen, y el de estado solo al
+detalle. Cada sucursal agrupa vendedores por ID, muestra por revisar, aprobado
+por pagar, pendiente total y pagado, e identifica registros sin tarifa o con
+importe inválido. Los cancelados no se suman. El saldo a depositar es únicamente
+el aprobado por pagar; nunca incluye registros ya pagados o por revisar.
+
+La migración `*_sears_accumulated_payments.sql` permite una sola referencia de
+transferencia para los incentivos aprobados seleccionados de un mismo vendedor
+y sucursal, sin exigir que sean del mismo corte. Conserva `period_start` en el
+pago como el primer corte incluido, y cada incentivo conserva su fecha y corte
+originales. No modifica pagos anteriores. El backend vuelve a comprobar permisos,
+IDs, estado, sucursal, vendedor, importe y datos bancarios antes de registrar el
+pago en una transacción. Solo registrar después de confirmar la transferencia
+externa. Si se selecciona un mes, la liquidación se limita a las ventas aprobadas
+de ese mes; quitar el mes para liquidar todos los pendientes.
+
+Excel incluye el acumulado por sucursal/vendedor, el detalle según el filtro de
+estado y hojas bancarias de saldos pendientes/aprobados. Los datos bancarios
+completos únicamente están disponibles a administración; el archivo es
+confidencial. Los vendedores sin datos bancarios completos deben corregirse
+antes de registrar una transferencia.
 
 ## Pruebas
 
@@ -83,5 +107,8 @@ No se backfillan ventas históricas.
 se ejecuta con PGlite instalado y `node scripts/test-sears-push.mjs`
 (o con `PGLITE_MODULE` apuntando a su entrada ESM). No conecta a producción.
 Valida aislamiento, importación, permisos, tarifas, obligatoriedad, duplicados,
-cálculo y revisión/pagos. Complementar con pruebas funcionales sobre un ambiente
+cálculo, revisión/pagos y liquidaciones de varios cortes, sin permitir mezclar
+vendedores ni volver a pagar. El resumen se prueba con Node 22.6 o superior:
+`node --experimental-strip-types scripts/test-sears-push-summary.mjs`.
+Complementar con pruebas funcionales sobre un ambiente
 de pruebas real antes de activar.
