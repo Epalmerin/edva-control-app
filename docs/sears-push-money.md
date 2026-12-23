@@ -60,8 +60,8 @@ update private.sears_push_settings set require_seller=true where singleton;
 
 ## Tarifas y pagos
 
-Se precargan las 41 combinaciones no vacías del tabulador autorizado, con fecha
-inicial de instalación. Los huecos del cuadro (por ejemplo, BOX King o NÄSTE
+Se precargan las 41 combinaciones no vacías del tabulador autorizado. La vigencia
+inicial de producción se ajustó al 1 de diciembre de 2026 por autorización administrativa. Los huecos del cuadro (por ejemplo, BOX King o NÄSTE
 Queen/King) no se convierten en cero: quedan sin tarifa. Para ventas
 retroactivas fuera de vigencia se requiere revisión. Crear una nueva tarifa con
 su fecha efectiva y recalcular únicamente registros pendientes de tarifa.
@@ -95,8 +95,15 @@ pago en una transacción. Solo registrar después de confirmar la transferencia
 externa. Si se selecciona un mes, la liquidación se limita a las ventas aprobadas
 de ese mes; quitar el mes para liquidar todos los pendientes.
 
-Excel incluye el acumulado por sucursal/vendedor, el detalle según el filtro de
-estado y hojas bancarias de saldos pendientes/aprobados. Los datos bancarios
+Excel comienza con Detalle de ventas (una fila por registro de producto, agrupado
+por sucursal y vendedor, fecha de venta, ticket, SKU, modelo, tamaño, cantidad,
+Push Money unitario/generado, estado, revisión, por depositar, pagado y referencia).
+La segunda hoja conserva una fila por vendedor/sucursal con acumulado, cantidad
+de piezas y primeras/últimas fechas. Los cancelados no generan saldo; los sin
+tarifa aparecen sin monto generado. Las hojas bancarias se conservan. Fechas y
+montos son celdas numéricas formateadas, e identificadores/tickets/CLABE son texto.
+El archivo considera el mes/sucursal seleccionados (todos por defecto), sin
+limitar el detalle por el filtro de estado de pantalla, para cuadrar los totales. Los datos bancarios
 completos únicamente están disponibles a administración; el archivo es
 confidencial. Los vendedores sin datos bancarios completos deben corregirse
 antes de registrar una transferencia.
@@ -110,5 +117,6 @@ Valida aislamiento, importación, permisos, tarifas, obligatoriedad, duplicados,
 cálculo, revisión/pagos y liquidaciones de varios cortes, sin permitir mezclar
 vendedores ni volver a pagar. El resumen se prueba con Node 22.6 o superior:
 `node --experimental-strip-types scripts/test-sears-push-summary.mjs`.
+El archivo Excel se prueba con `node --experimental-strip-types scripts/test-sears-push-export.mjs`.
 Complementar con pruebas funcionales sobre un ambiente
 de pruebas real antes de activar.
