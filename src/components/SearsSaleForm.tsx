@@ -27,6 +27,7 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
   const [sellerError, setSellerError] = useState("");
   const [sellerRetry, setSellerRetry] = useState(0);
   const [sellerQuery, setSellerQuery] = useState("");
+  const [sellerExempt, setSellerExempt] = useState(false);
   const selectedSeller = sellers.find(seller => seller.id === sellerId);
   const filterText = sellerQuery.trim().toLocaleLowerCase("es");
   const visibleSellers = sellers.filter(seller => `${seller.full_name} ${seller.seller_number}`.toLocaleLowerCase("es").includes(filterText) || seller.id === sellerId);
@@ -52,13 +53,16 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
   useEffect(() => {
     let cancelled = false;
     async function loadSellers() {
-      setSellerId(""); setSellerQuery(""); setSellers([]); setSellerError("");
+      setSellerId(""); setSellerQuery(""); setSellers([]); setSellerError(""); setSellerExempt(false);
       if (!storeId) { setSellerLoading(false); return; }
       setSellerLoading(true);
       try {
         const { data, error } = await supabase.from("sears_sellers")
           .select("id, full_name, seller_number, bank_name, bank_last4")
-          .eq("store_id", storeId).eq("active", true).order("full_name");
+          .eq("store_id", storeId).eq("active", true).eq("seller_role", "VENDEDOR").order("full_name");
+        const { data: exempt, error: exemptError } = await supabase.rpc("sears_seller_exempt", {p_store:storeId});
+        if (exemptError) throw exemptError;
+        if (!cancelled) setSellerExempt(exempt === true);
         if (error) throw error;
         if (!cancelled) setSellers((data || []) as Seller[]);
       } catch { if (!cancelled) setSellerError("No se pudo cargar el catálogo de vendedores. Intenta nuevamente."); }
@@ -73,9 +77,9 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
     if (saving || loading || catalogError || sellerLoading || sellerError) return;
     try {
       if (!storeId || !date || !ticket.trim() || !Number.isFinite(Number(amount)) || Number(amount) <= 0) throw new Error("Completa tienda, fecha, ticket e importe mayor a cero.");
-      if (!selectedSeller) throw new Error("Selecciona un vendedor activo de esta tienda.");
+      if (!selectedSeller && !sellerExempt) throw new Error("Selecciona un vendedor activo de esta tienda.");
       const product = resolveSearsProduct(products, query, manualType, manualModel, manualSize);
-      const saved = await onSave({ store_id: storeId, sears_seller_id: selectedSeller.id, sale_date: date, ticket_number: ticket.trim(), amount: Number(amount), quantity: parseSaleQuantity(quantity), ...product });
+      const saved = await onSave({ store_id: storeId, sears_seller_id: selectedSeller?.id || null, sale_date: date, ticket_number: ticket.trim(), amount: Number(amount), quantity: parseSaleQuantity(quantity), ...product });
       if (saved) { changeQuery(""); setTicket(""); setAmount(""); setQuantity("1"); setSellerId(""); setSellerQuery(""); }
     } catch (error) { setError(error instanceof Error ? error.message : "No fue posible guardar. Intenta nuevamente."); }
   }
@@ -94,12 +98,13 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
           <input id={`${id}-seller-search`} type="search" value={sellerQuery} onChange={event => setSellerQuery(event.target.value)} placeholder="Nombre o número" autoComplete="off" />
         </div>
         <div className={styles.field}>
-          <label htmlFor={`${id}-seller`}>Vendedor directo de Sears *</label>
-          <select id={`${id}-seller`} required value={sellerId} onChange={event => setSellerId(event.target.value)}>
+          <label htmlFor={`${id}-seller`}>Vendedor directo de Sears {sellerExempt?"(opcional)":"*"}</label>
+          <select id={`${id}-seller`} required={!sellerExempt} value={sellerId} onChange={event => setSellerId(event.target.value)}>
             <option value="">{sellerLoading ? "Cargando vendedores…" : "Selecciona vendedor"}</option>
             {visibleSellers.map(seller => <option key={seller.id} value={seller.id}>{seller.full_name} · {seller.seller_number}</option>)}
           </select>
-          {!sellerLoading && storeId && !sellerError && sellers.length === 0 && <p className={styles.help}>No hay vendedores activos en esta tienda. Contacta a tu supervisor antes de registrar la venta.</p>}
+          {!sellerLoading && storeId && !sellerError && !sellerExempt && sellers.length === 0 && <p className={styles.help}>No hay vendedores activos en esta tienda. Contacta a tu supervisor antes de registrar la venta.</p>}
+          {sellerExempt && <p className={styles.help}>Sucursal con excepción autorizada: puedes guardar sin vendedor; esta venta no generará incentivo.</p>}
           {selectedSeller && <p className={styles.help}>Banco: {selectedSeller.bank_name || "Sin dato"} · CLABE: {selectedSeller.bank_last4 ? `•••• ${selectedSeller.bank_last4}` : "Sin dato"}</p>}
         </div>
       </fieldset>
@@ -114,7 +119,7 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
       <fieldset className={styles.group} disabled={saving}><legend>Cantidad y ticket</legend><div className={styles.grid}><div className={styles.field}><label htmlFor={`${id}-qty`}>Cantidad de piezas o juegos *</label><input id={`${id}-qty`} type="number" inputMode="numeric" min="1" max="2147483647" step="1" required value={quantity} onChange={event => setQuantity(event.target.value)} /><p className={styles.help}>Unidades del mismo SKU y tamaño. Cada juego completo cuenta como una unidad; los productos distintos se registran por separado.</p></div><div className={styles.field}><label htmlFor={`${id}-ticket`}>Número de ticket *</label><input id={`${id}-ticket`} required value={ticket} onChange={event => setTicket(event.target.value)} /></div></div></fieldset>
       <fieldset className={styles.group} disabled={saving}><legend>Importe de venta</legend><div className={styles.field}><label htmlFor={`${id}-amount`}>Monto total de la venta (MXN) *</label><input id={`${id}-amount`} type="number" inputMode="decimal" min="0.01" step="0.01" required value={amount} onChange={event => setAmount(event.target.value)} placeholder="0.00" /><p className={styles.help}>Importe total de todas las unidades de este registro, no el precio por unidad.</p></div></fieldset>
       {error && <p role="alert" className={styles.error}>{error}</p>}
-      <button className={styles.save} type="submit" disabled={saving || loading || !!catalogError || sellerLoading || !!sellerError || !selectedSeller}>{saving ? "Guardando venta…" : "Guardar venta"}</button>
+      <button className={styles.save} type="submit" disabled={saving || loading || !!catalogError || sellerLoading || !!sellerError || (!selectedSeller && !sellerExempt)}>{saving ? "Guardando venta…" : "Guardar venta"}</button>
     </form>
   </div>;
 }

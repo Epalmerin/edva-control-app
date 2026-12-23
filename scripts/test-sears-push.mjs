@@ -24,7 +24,7 @@ create table employee_store_assignments(employee_id uuid,store_id uuid,active bo
 create table sales_records(id uuid primary key default gen_random_uuid(),employee_id uuid,store_id uuid,sale_date date,ticket_number text,sku text,model text,size text,quantity int,amount numeric,product_catalog_id uuid,sku_source text);
 grant insert,select,update on sales_records to authenticated;
 insert into profiles values ('${admin}','ADMIN',true),('${promoter}','PROMOTOR',true),('${supervisor}','SUPERVISOR',true),('${other}','PROMOTOR',true);
-insert into stores values ('${store1}','Sears A','SEARS','SISTEMAS DE DESCANSO LORD',true),('${store2}','Sears B','SEARS','SISTEMAS DE DESCANSO LORD',true),('${nonSears}','Suburbia','SUBURBIA','COLCHONES MASTER',true);
+insert into stores values ('${store1}','Sears A','SEARS','SISTEMAS DE DESCANSO LORD',true),('${store2}','SEARS CUATRO CAMINOS','SEARS','SISTEMAS DE DESCANSO LORD',true),('${nonSears}','Suburbia','SUBURBIA','COLCHONES MASTER',true);
 insert into accounts values ('${account}','Restonic · Sears',true);
 insert into account_stores values ('${account}','${store1}'),('${account}','${store2}');
 insert into account_supervisors values ('${supervisor}','${account}',true);
@@ -88,5 +88,22 @@ await assert.rejects(()=>q("select sears_review_push($1,'cancel','prueba')",[ent
 await q("select sears_review_push($1,'cancel','Captura equivocada')",[entries[2].id]);
 await login(promoter);await sale("C",s1,"COLCHÓN Y BOX CON BASE NÄSTE","Individual");
 await login(admin);assert.equal(await count("sears_push_payments"),1);
+// The only authorized store can omit a seller; no new ledger entry.
+await login(other);
+assert.equal((await q("select sears_seller_exempt($1) as ok",[store2])).rows[0].ok,true);
+assert.equal((await q("select sears_seller_exempt($1) as ok",[store1])).rows[0].ok,false);
+await q("insert into sales_records(employee_id,store_id,sale_date,ticket_number,sku,model,size,quantity,amount,sku_source,sears_seller_id) values($1,$2,current_date,'EXEMPT','12345678','COLCHÓN CASSAT','Queen',1,1000,'direct',null)",[other,store2]);
+await login(admin);
+const manager=(await q("select sears_save_seller(null,$1,'G01','Gerente ficticio',null,null,true,'GERENTE') as id",[store1])).rows[0].id;
+const pending=(await q("select sears_save_seller(null,$1,'P01','Vendedor pendiente',null,null,true,'VENDEDOR') as id",[store1])).rows[0].id;
+assert.equal(Number((await q("select count(*) from sears_push_entries where ticket_number='EXEMPT'")).rows[0].count),0);
+await login(promoter);
+assert.equal(Number((await q("select count(*) from sears_sellers where id=$1",[manager])).rows[0].count),0);
+await assert.rejects(()=>sale("manager",manager),/activo de esta tienda/);
+await sale("bank-pending",pending);
+await login(admin);
+const pendingEntry=(await q("select id from sears_push_entries where ticket_number='bank-pending'")).rows[0].id;
+await q("select sears_review_push($1,'approve',null)",[pendingEntry]);
+await assert.rejects(()=>q("select sears_record_payment($1,'PENDIENTE')",[[pendingEntry]]),/datos bancarios completos/);
 console.log("OK: tabulador, permisos, aislamiento, asociación obligatoria, duplicados, historial, cálculo, tarifa faltante, cancelación y pago.");
 await db.close();

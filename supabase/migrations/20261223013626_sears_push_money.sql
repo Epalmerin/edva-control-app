@@ -2,9 +2,19 @@
 -- After the catalog and new frontend are ready, enable the mandatory seller flag.
 create table private.sears_push_settings (
   singleton boolean primary key default true check (singleton),
-  require_seller boolean not null default false
+  require_seller boolean not null default false,
+  exempt_store_id uuid references public.stores(id) on delete restrict
 );
 insert into private.sears_push_settings default values;
+-- Only the consolidated, active Cuatro Caminos store may omit a seller.
+update private.sears_push_settings set exempt_store_id=(
+  select case when count(*)=1 then min(s.id::text)::uuid else null end
+  from public.stores s join public.account_stores ast on ast.store_id=s.id
+  join public.accounts a on a.id=ast.account_id
+  where s.active is true and s.name='SEARS CUATRO CAMINOS'
+    and s.chain_name='SEARS' and s.brand_name='SISTEMAS DE DESCANSO LORD'
+    and a.active is true and a.name='Restonic · Sears'
+) where singleton;
 revoke all on private.sears_push_settings from public, anon, authenticated;
 alter table private.sears_push_settings enable row level security;
 
@@ -13,6 +23,7 @@ create table public.sears_sellers (
   store_id uuid not null references public.stores(id) on delete restrict,
   seller_number text not null check (seller_number = btrim(seller_number) and length(seller_number) between 1 and 50),
   full_name text not null check (length(btrim(full_name)) between 1 and 200),
+  seller_role text not null default 'VENDEDOR' check (seller_role in ('VENDEDOR','GERENTE')),
   bank_name text, bank_last4 text check (bank_last4 is null or bank_last4 ~ '^[0-9]{4}$'),
   active boolean not null default false,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
@@ -104,7 +115,7 @@ alter table public.sears_push_payments enable row level security;
 revoke all on public.sears_sellers,public.sears_seller_bank_details,public.sears_push_rates,public.sears_push_entries,public.sears_push_payments from public,anon,authenticated;
 grant select on public.sears_sellers,public.sears_seller_bank_details,public.sears_push_rates,public.sears_push_entries,public.sears_push_payments to authenticated;
 grant insert(model,product_type,size,amount,valid_from) on public.sears_push_rates to authenticated;
-create policy sears_seller_read on public.sears_sellers for select to authenticated using (private.sears_can_manage_store(store_id) or (active and private.sears_can_select_store(store_id)));
+create policy sears_seller_read on public.sears_sellers for select to authenticated using (private.sears_can_manage_store(store_id) or (active and seller_role='VENDEDOR' and private.sears_can_select_store(store_id)));
 create policy sears_bank_admin_read on public.sears_seller_bank_details for select to authenticated using ((select private.current_active_role())='ADMIN');
 create policy sears_rates_admin_read on public.sears_push_rates for select to authenticated using ((select private.current_active_role())='ADMIN');
 create policy sears_rates_admin_insert on public.sears_push_rates for insert to authenticated with check ((select private.current_active_role())='ADMIN');
@@ -112,11 +123,12 @@ create policy sears_entries_admin_read on public.sears_push_entries for select t
 create policy sears_payments_admin_read on public.sears_push_payments for select to authenticated using ((select private.current_active_role())='ADMIN');
 
 -- Restricted seller catalog management. Supervisor may supply a new CLABE but cannot retrieve it.
-create function private.sears_save_seller(p_id uuid,p_store uuid,p_number text,p_name text,p_bank text,p_clabe text,p_active boolean)
+create function private.sears_save_seller(p_id uuid,p_store uuid,p_number text,p_name text,p_bank text,p_clabe text,p_active boolean,p_role text default 'VENDEDOR')
 returns uuid language plpgsql security definer set search_path='' as $$
 declare v_id uuid; v_old public.sears_sellers%rowtype; v_bank text; v_last4 text; v_clabe text:=nullif(btrim(p_clabe),'');
 begin
   if not private.sears_can_manage_store(p_store) then raise exception 'No tienes autorización para gestionar esta sucursal'; end if;
+  if p_role is null or p_role not in ('VENDEDOR','GERENTE') then raise exception 'Selecciona vendedor o gerente'; end if;
   if p_active is null or nullif(btrim(p_number),'') is null or nullif(btrim(p_name),'') is null then raise exception 'Completa el nombre, número y estado del vendedor'; end if;
   if v_clabe is not null and v_clabe !~ '^[0-9]{18}$' then raise exception 'La CLABE debe tener 18 dígitos'; end if;
   if p_id is not null then
@@ -133,16 +145,14 @@ begin
     if v_bank is null then raise exception 'Indica el banco de la CLABE'; end if;
     v_last4:=right(v_clabe,4);
   elsif p_id is not null then
-    if v_bank is distinct from v_old.bank_name then raise exception 'Para cambiar el banco captura también la CLABE'; end if;
-    v_bank:=v_old.bank_name;
-    if p_active and not exists(select 1 from public.sears_seller_bank_details where seller_id=p_id) then raise exception 'El vendedor activo requiere datos bancarios'; end if;
+    if v_old.bank_last4 is not null and v_bank is distinct from v_old.bank_name then raise exception 'Para cambiar el banco captura también la CLABE'; end if;
+    if v_old.bank_last4 is not null then v_bank:=v_old.bank_name; end if;
   end if;
-  if p_id is null and p_active and v_clabe is null then raise exception 'El vendedor activo requiere datos bancarios'; end if;
   if p_id is null then
-    insert into public.sears_sellers(store_id,seller_number,full_name,bank_name,bank_last4,active)
-    values(p_store,btrim(p_number),btrim(p_name),v_bank,v_last4,p_active) returning id into v_id;
+    insert into public.sears_sellers(store_id,seller_number,full_name,bank_name,bank_last4,active,seller_role)
+    values(p_store,btrim(p_number),btrim(p_name),v_bank,v_last4,p_active,p_role) returning id into v_id;
   else
-    update public.sears_sellers set full_name=btrim(p_name),bank_name=v_bank,bank_last4=v_last4,active=p_active,updated_at=now() where id=p_id returning id into v_id;
+    update public.sears_sellers set full_name=btrim(p_name),bank_name=v_bank,bank_last4=v_last4,active=p_active,seller_role=p_role,updated_at=now() where id=p_id returning id into v_id;
   end if;
   if v_clabe is not null then
     insert into public.sears_seller_bank_details(seller_id,clabe,updated_by) values(v_id,v_clabe,auth.uid())
@@ -153,17 +163,25 @@ end $$;
 create function private.sears_managed_stores() returns table(id uuid,name text) language sql stable security definer set search_path='' as $$
  select s.id,s.name from public.stores s where private.sears_can_manage_store(s.id) order by s.name;
 $$;
-create function public.sears_save_seller(p_id uuid,p_store uuid,p_number text,p_name text,p_bank text,p_clabe text,p_active boolean) returns uuid language sql security invoker set search_path='' as $$
- select private.sears_save_seller(p_id,p_store,p_number,p_name,p_bank,p_clabe,p_active);
+create function public.sears_save_seller(p_id uuid,p_store uuid,p_number text,p_name text,p_bank text,p_clabe text,p_active boolean,p_role text default 'VENDEDOR') returns uuid language sql security invoker set search_path='' as $$
+ select private.sears_save_seller(p_id,p_store,p_number,p_name,p_bank,p_clabe,p_active,p_role);
 $$;
 create function public.sears_managed_stores() returns table(id uuid,name text) language sql stable security invoker set search_path='' as $$ select * from private.sears_managed_stores(); $$;
-revoke all on function private.sears_save_seller(uuid,uuid,text,text,text,text,boolean),private.sears_managed_stores(),public.sears_save_seller(uuid,uuid,text,text,text,text,boolean),public.sears_managed_stores() from public,anon,authenticated;
-grant execute on function private.sears_save_seller(uuid,uuid,text,text,text,text,boolean),private.sears_managed_stores(),public.sears_save_seller(uuid,uuid,text,text,text,text,boolean),public.sears_managed_stores() to authenticated;
+revoke all on function private.sears_save_seller(uuid,uuid,text,text,text,text,boolean,text),private.sears_managed_stores(),public.sears_save_seller(uuid,uuid,text,text,text,text,boolean,text),public.sears_managed_stores() from public,anon,authenticated;
+grant execute on function private.sears_save_seller(uuid,uuid,text,text,text,text,boolean,text),private.sears_managed_stores(),public.sears_save_seller(uuid,uuid,text,text,text,text,boolean,text),public.sears_managed_stores() to authenticated;
+
+-- Frontend may omit seller only for the configured store, and only if assigned to it.
+create function private.sears_seller_exempt(p_store uuid) returns boolean language sql stable security definer set search_path='' as $$
+ select coalesce(private.sears_can_select_store(p_store) and exists(select 1 from private.sears_push_settings s where s.singleton and s.exempt_store_id=p_store),false);
+$$;
+create function public.sears_seller_exempt(p_store uuid) returns boolean language sql stable security invoker set search_path='' as $$select private.sears_seller_exempt(p_store)$$;
+revoke all on function private.sears_seller_exempt(uuid),public.sears_seller_exempt(uuid) from public,anon,authenticated;
+grant execute on function private.sears_seller_exempt(uuid),public.sears_seller_exempt(uuid) to authenticated;
 
 -- For new Sears sales, seller association and scoped access are checked in the DB.
 -- The flag is OFF at migration time to preserve compatibility with older clients.
 create function private.sears_validate_sale() returns trigger language plpgsql security definer set search_path='' as $$
-declare v_sears boolean; v_required boolean;
+declare v_sears boolean; v_required boolean; v_exempt uuid;
 begin
   if tg_op='UPDATE' then
     if old.sears_seller_id is not null and (new.sears_seller_id,new.store_id,new.employee_id,new.sale_date,new.ticket_number,new.sku,new.model,new.size,new.quantity,new.product_catalog_id,new.sku_source,new.amount) is distinct from (old.sears_seller_id,old.store_id,old.employee_id,old.sale_date,old.ticket_number,old.sku,old.model,old.size,old.quantity,old.product_catalog_id,old.sku_source,old.amount) then
@@ -173,17 +191,20 @@ begin
     return new;
   end if;
   select exists(select 1 from public.stores s where s.id=new.store_id and upper(btrim(s.chain_name))='SEARS' and upper(btrim(s.brand_name))='SISTEMAS DE DESCANSO LORD') into v_sears;
-  select require_seller into v_required from private.sears_push_settings where singleton;
+  select require_seller,exempt_store_id into v_required,v_exempt from private.sears_push_settings where singleton;
   if not v_sears then
     if new.sears_seller_id is not null then raise exception 'El vendedor Sears no corresponde a esta cadena'; end if;
     return new;
   end if;
   if new.sears_seller_id is null then
-    if v_required then raise exception 'Selecciona un vendedor activo de Sears'; end if;
+    if v_required and new.store_id is distinct from v_exempt then raise exception 'Selecciona un vendedor activo de Sears'; end if;
+    if v_required and auth.uid() is not null and (new.employee_id is distinct from auth.uid() or not private.sears_can_select_store(new.store_id)) then
+      raise exception 'No tienes autorización para registrar ventas en esta tienda';
+    end if;
     return new;
   end if;
   if not private.sears_is_store(new.store_id) then raise exception 'Selecciona un vendedor activo de esta tienda'; end if;
-  perform v.id from public.sears_sellers v where v.id=new.sears_seller_id and v.store_id=new.store_id and v.active is true for share;
+  perform v.id from public.sears_sellers v where v.id=new.sears_seller_id and v.store_id=new.store_id and v.active is true and v.seller_role='VENDEDOR' for share;
   if not found then raise exception 'Selecciona un vendedor activo de esta tienda'; end if;
   if auth.uid() is not null and (new.employee_id is distinct from auth.uid() or not private.sears_can_select_store(new.store_id)) then raise exception 'No tienes autorización para registrar ventas en esta tienda'; end if;
   if not exists(select 1 from public.profiles p join public.employee_store_assignments esa on esa.employee_id=p.id join public.account_employees ae on ae.employee_id=p.id join public.accounts a on a.id=ae.account_id join public.account_stores ast on ast.account_id=a.id and ast.store_id=esa.store_id where p.id=new.employee_id and p.active is true and p.role='PROMOTOR' and esa.store_id=new.store_id and esa.active is true and ae.active is true and a.active is true and a.name='Restonic · Sears') then raise exception 'Promotor sin asignación activa en esta tienda'; end if;
@@ -267,7 +288,7 @@ begin
    if exists(select 1 from public.sears_sellers where store_id=v_store and seller_number=v_number) then
      v_skipped:=v_skipped+1;
    else
-     perform private.sears_save_seller(null,v_store,v_number,r->>'full_name',r->>'bank_name',r->>'clabe',p_activate);
+     perform private.sears_save_seller(null,v_store,v_number,r->>'full_name',r->>'bank_name',r->>'clabe',p_activate,coalesce(r->>'seller_role','VENDEDOR'));
      v_created:=v_created+1;
    end if;
  end loop;

@@ -4,7 +4,9 @@ El acceso administrativo está dentro de Ventas Sears: `/admin/sales/sears-push`
 Los supervisores con relación activa a Restonic · Sears tienen acceso al catálogo
 en `/supervisor/sales/sears-vendors`, no a los importes ni al archivo bancario.
 El formulario existente `/promoter/sales` exige un vendedor activo de la
-sucursal elegida. Las demás cadenas mantienen su flujo. No se añadió ninguna
+sucursal elegida, excepto Sears Cuatro Caminos (única excepción configurada).
+Una venta sin vendedor en esa sucursal no genera Push Money.
+Las demás cadenas mantienen su flujo. No se añadió ninguna
 tarjeta al dashboard principal.
 
 ## Puesta en producción (orden obligatorio)
@@ -16,12 +18,13 @@ tarjeta al dashboard principal.
 2. Usar el catálogo administrativo del entorno autorizado para homologar tiendas
    e importar el Excel original (primera hoja con encabezados Nombre Tienda,
    Vendedor, Nombre, Banco, Clabe Interbancaria y Clase). El importador no
-   sobrescribe vendedores existentes ni adivina sucursales ambiguas. No importa
-   gerentes, otras clases, duplicados ni registros sin CLABE de 18 dígitos.
-   El número de cuenta se conserva como texto; las celdas numéricas con posible
-   pérdida de precisión se excluyen. Revisar datos y vigencia antes de activarlos.
-   La comprobación es de formato; no valida titularidad ni existencia bancaria.
-   Los vendedores sin datos completos pueden capturarse inactivos manualmente.
+   sobrescribe vendedores existentes ni adivina sucursales ambiguas. Admite
+   gerentes confirmados explícitamente como referencias no elegibles para venta.
+   Excluye clases pendientes y duplicados. El número de cuenta se conserva como
+   texto; las CLABE no válidas o con posible pérdida de precisión no se guardan.
+   Los vendedores con datos bancarios incompletos pueden estar activos, pero el
+   pago queda bloqueado hasta completar la CLABE. La comprobación es de formato;
+   no valida titularidad ni existencia bancaria. Revisar datos y vigencia.
    No subir el archivo real o datos personales al repositorio.
 3. Identificar sucursales con promotores activos pero sin vendedores activos:
 
@@ -33,7 +36,8 @@ join public.profiles p on p.id=esa.employee_id and p.active is true and p.role='
 where s.active is true
   and upper(btrim(s.chain_name))='SEARS'
   and upper(btrim(s.brand_name))='SISTEMAS DE DESCANSO LORD'
-  and not exists (select 1 from public.sears_sellers v where v.store_id=s.id and v.active)
+  and not exists (select 1 from private.sears_push_settings cfg where cfg.exempt_store_id=s.id)
+  and not exists (select 1 from public.sears_sellers v where v.store_id=s.id and v.active and v.seller_role='VENDEDOR')
 order by s.name;
 ```
 
@@ -41,14 +45,15 @@ order by s.name;
    su relación activa a Restonic · Sears en account_stores y account_employees.
 4. Validar previsualización con un promotor de Sears, otro de una cadena distinta,
    un supervisor y un administrador. El nuevo formulario no deja guardar sin un
-   vendedor activo; no desplegarlo a producción antes de completar la cobertura.
+   vendedor activo salvo Cuatro Caminos; no desplegarlo a producción antes de completar la cobertura.
 5. Publicar el frontend y habilitar el bloqueo del backend de forma coordinada:
 
 ```sql
 update private.sears_push_settings set require_seller=true where singleton;
 ```
 
-   Esto también obliga a los clientes antiguos a seleccionar un vendedor. Pedir
+   Esto también obliga a los clientes antiguos a seleccionar un vendedor, excepto
+   en la única sucursal de excepción. Pedir
    a los usuarios actualizar su sesión si están en una versión anterior.
    En caso de rollback, desactivar el flag y volver al anterior frontend; conservar
    las tablas y los incentivos ya registrados.

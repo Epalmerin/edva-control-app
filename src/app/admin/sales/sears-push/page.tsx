@@ -109,7 +109,8 @@ export default function SearsPushPage() {
         bankRows.push(...(bank.data||[]));sellers.push(...(seller.data||[]));
       }
       const summary=ids.map(id=>{const s=sellers.find(v=>v.id===id);return {Tienda:s?storeName(s.store_id):"",Vendedor:s?.full_name||"",Número:s?.seller_number||"",Banco:s?.bank_name||"",CLABE:bankRows.find(b=>b.seller_id===id)?.clabe||"",Total:entries.filter(e=>e.seller_id===id&&e.status==="APPROVED").reduce((n,e)=>n+Number(e.amount||0),0)};});
-      X.utils.book_append_sheet(file,X.utils.json_to_sheet(summary),"Aprobados por pagar");
+      X.utils.book_append_sheet(file,X.utils.json_to_sheet(summary.filter(s=>s.Banco && /^\d{18}$/.test(s.CLABE))),"Aprobados por pagar");
+      X.utils.book_append_sheet(file,X.utils.json_to_sheet(summary.filter(s=>!s.Banco || !/^\d{18}$/.test(s.CLABE))),"Pendiente datos bancarios");
       X.writeFile(file,`Push_Sears_${period}.xlsx`);
       setMessage("Archivo descargado. Contiene datos bancarios confidenciales.");
     }catch(e){setMessage(errorText(e));}finally{setBusy(false);}
