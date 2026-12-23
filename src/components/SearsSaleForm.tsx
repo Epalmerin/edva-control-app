@@ -26,11 +26,8 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
   const [sellerLoading, setSellerLoading] = useState(false);
   const [sellerError, setSellerError] = useState("");
   const [sellerRetry, setSellerRetry] = useState(0);
-  const [sellerQuery, setSellerQuery] = useState("");
   const [sellerExempt, setSellerExempt] = useState(false);
   const selectedSeller = sellers.find(seller => seller.id === sellerId);
-  const filterText = sellerQuery.trim().toLocaleLowerCase("es");
-  const visibleSellers = sellers.filter(seller => `${seller.full_name} ${seller.seller_number}`.toLocaleLowerCase("es").includes(filterText) || seller.id === sellerId);
   const matched = findSearsProduct(products, query);
   const results = searchSearsProducts(products, query);
   const direct = !loading && !catalogError && !matched && results.length === 0 && /^\d{6,14}$/.test(query.trim());
@@ -53,7 +50,7 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
   useEffect(() => {
     let cancelled = false;
     async function loadSellers() {
-      setSellerId(""); setSellerQuery(""); setSellers([]); setSellerError(""); setSellerExempt(false);
+      setSellerId(""); setSellers([]); setSellerError(""); setSellerExempt(false);
       if (!storeId) { setSellerLoading(false); return; }
       setSellerLoading(true);
       try {
@@ -80,7 +77,7 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
       if (!selectedSeller && !sellerExempt) throw new Error("Selecciona un vendedor activo de esta tienda.");
       const product = resolveSearsProduct(products, query, manualType, manualModel, manualSize);
       const saved = await onSave({ store_id: storeId, sears_seller_id: selectedSeller?.id || null, sale_date: date, ticket_number: ticket.trim(), amount: Number(amount), quantity: parseSaleQuantity(quantity), ...product });
-      if (saved) { changeQuery(""); setTicket(""); setAmount(""); setQuantity("1"); setSellerId(""); setSellerQuery(""); }
+      if (saved) { changeQuery(""); setTicket(""); setAmount(""); setQuantity("1"); setSellerId(""); }
     } catch (error) { setError(error instanceof Error ? error.message : "No fue posible guardar. Intenta nuevamente."); }
   }
 
@@ -94,14 +91,10 @@ export default function SearsSaleForm({ stores, storeId, onStoreChange, onSave, 
       <fieldset className={styles.group} disabled={saving || !storeId || sellerLoading || !!sellerError}>
         <legend>Vendedor Sears</legend>
         <div className={styles.field}>
-          <label htmlFor={`${id}-seller-search`}>Buscar por nombre o número de vendedor</label>
-          <input id={`${id}-seller-search`} type="search" value={sellerQuery} onChange={event => setSellerQuery(event.target.value)} placeholder="Nombre o número" autoComplete="off" />
-        </div>
-        <div className={styles.field}>
           <label htmlFor={`${id}-seller`}>Vendedor directo de Sears {sellerExempt?"(opcional)":"*"}</label>
           <select id={`${id}-seller`} required={!sellerExempt} value={sellerId} onChange={event => setSellerId(event.target.value)}>
             <option value="">{sellerLoading ? "Cargando vendedores…" : "Selecciona vendedor"}</option>
-            {visibleSellers.map(seller => <option key={seller.id} value={seller.id}>{seller.full_name} · {seller.seller_number}</option>)}
+            {sellers.map(seller => <option key={seller.id} value={seller.id}>{seller.full_name} · {seller.seller_number}</option>)}
           </select>
           {!sellerLoading && storeId && !sellerError && !sellerExempt && sellers.length === 0 && <p className={styles.help}>No hay vendedores activos en esta tienda. Contacta a tu supervisor antes de registrar la venta.</p>}
           {sellerExempt && <p className={styles.help}>Sucursal con excepción autorizada: puedes guardar sin vendedor; esta venta no generará incentivo.</p>}
