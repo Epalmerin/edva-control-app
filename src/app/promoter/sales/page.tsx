@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PromoterBottomNav from "@/components/PromoterBottomNav";
 import { supabase } from "@/lib/supabase";
 import SuburbiaSaleForm from "@/components/SuburbiaSaleForm";
 import SearsSaleForm from "@/components/SearsSaleForm";
-import { isSearsStore, type SearsSaleInput } from "@/lib/sears-products";
+import { countSalesTickets, isSearsStore, type SearsSaleInput } from "@/lib/sears-products";
 import { isSuburbiaStore, type SuburbiaSaleInput } from "@/lib/suburbia-products";
 import suburbiaStyles from "@/components/SuburbiaSaleForm.module.css";
 
@@ -18,6 +18,7 @@ type Store = {
 
 type SaleRecord = {
   id: string;
+  store_id: string;
   sale_date: string;
   sku: string | null;
   model: string | null;
@@ -95,6 +96,8 @@ export default function PromoterSalesPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const searsSubmitting = useRef(false);
+  const searsAttempt = useRef<{ signature: string; ids: string[]; uncertain: boolean } | null>(null);
 
   const selectedStore = stores.find((store) => store.id === storeId);
   const usesSuburbiaCatalog = isSuburbiaStore(selectedStore) ||
@@ -176,6 +179,7 @@ export default function PromoterSalesPage() {
       .from("sales_records")
       .select(`
         id,
+        store_id,
         sale_date,
         sku,
         model,
@@ -265,7 +269,7 @@ export default function PromoterSalesPage() {
     0
   );
 
-  const monthlyTickets = monthlySales.length;
+  const monthlyTickets = countSalesTickets(monthlySales);
 
   const monthlyAverage =
     monthlyTickets > 0 ? monthlyTotal / monthlyTickets : 0;
@@ -313,11 +317,10 @@ export default function PromoterSalesPage() {
       const item = map.get(key)!;
 
       item.total += Number(sale.amount || 0);
-      item.tickets += 1;
       item.sales.push(sale);
     });
 
-    return Array.from(map.values()).sort((a, b) =>
+    return Array.from(map.values()).map(day => ({ ...day, tickets: countSalesTickets(day.sales) })).sort((a, b) =>
       b.date.localeCompare(a.date)
     );
   }, [monthlySales]);
@@ -439,20 +442,69 @@ export default function PromoterSalesPage() {
     } finally { setLoading(false); }
   };
 
-  const handleSaveSearsSale = async (sale: SearsSaleInput): Promise<boolean> => {
-    if (loading) return false;
+  const handleSaveSearsSale = async (sales: SearsSaleInput[]): Promise<boolean> => {
+    if (loading || searsSubmitting.current) return false;
+    searsSubmitting.current = true;
     setLoading(true); setMessage("");
     try {
-      if (sale.store_id !== storeId || !isSearsStore(stores.find(store => store.id === sale.store_id))) throw new Error("Selecciona una tienda Sears para registrar esta venta.");
+      if (!sales.length || sales.some(sale => sale.store_id !== storeId) || !isSearsStore(stores.find(store => store.id === storeId))) {
+        throw new Error("Selecciona una tienda Sears para registrar esta venta.");
+      }
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session?.user.id) throw new Error("No se encontró sesión activa.");
-      const { error } = await supabase.from("sales_records").insert({ employee_id: sessionData.session.user.id, ...sale });
-      if (error) throw error;
-      setMessage("Venta registrada correctamente."); await loadMonthlySales(); return true;
+      const employeeId = sessionData.session.user.id;
+      const signature = JSON.stringify([employeeId, sales]);
+      const findSaved = async (ids: string[]) => {
+        const { data, error } = await supabase.from("sales_records").select("id")
+          .eq("employee_id", employeeId).in("id", ids);
+        if (error) throw error;
+        return data?.length ?? 0;
+      };
+
+      // A retry with the same payload reuses the same primary keys. An ambiguous
+      // network response must not create duplicate sales or duplicate incentives.
+      const previous = searsAttempt.current;
+      if (previous?.uncertain && previous.signature !== signature) {
+        let previousCount: number;
+        try { previousCount = await findSaved(previous.ids); }
+        catch { throw new Error("No se pudo verificar el ticket anterior. Reintenta con los mismos datos antes de registrar otra venta."); }
+        if (previousCount > 0) {
+          throw new Error("Ya existen registros del ticket anterior. Revisa tu histórico y reintenta con sus mismos datos para confirmar el registro antes de cambiarlo.");
+        }
+      }
+      const attempt = previous?.signature === signature ? previous : {
+        signature, ids: sales.map(() => crypto.randomUUID()), uncertain: false,
+      };
+      searsAttempt.current = attempt;
+      const records = sales.map((sale, index) => ({ id: attempt.ids[index], employee_id: employeeId, ...sale }));
+
+      // One insert request: the database either accepts every product (including
+      // its Push Money trigger) or rolls the entire ticket back.
+      let insertFailure: unknown = null;
+      try {
+        const { error } = await supabase.from("sales_records").insert(records);
+        if (error) insertFailure = error;
+      } catch (error) { insertFailure = error; }
+      if (insertFailure) {
+        attempt.uncertain = true;
+        let savedCount: number;
+        try { savedCount = await findSaved(attempt.ids); }
+        catch { throw new Error("No pudimos confirmar si el ticket se guardó. Vuelve a pulsar Guardar venta sin cambiar los datos."); }
+        if (savedCount !== records.length) {
+          attempt.uncertain = savedCount > 0;
+          if (savedCount > 0) throw new Error("El ticket requiere revisión. Contacta a tu supervisor antes de volver a registrarlo.");
+          throw insertFailure;
+        }
+      }
+      searsAttempt.current = null;
+      setMessage(sales.length === 1 ? "Venta registrada correctamente." : "Ticket registrado correctamente: " + sales.length + " productos.");
+      try { await loadMonthlySales(); }
+      catch { setHistoryLoading(false); setMessage("Ticket guardado. No se pudo actualizar el histórico; vuelve a cargarlo."); }
+      return true;
     } catch (error) {
       const detail = error && typeof error === "object" && "message" in error ? String(error.message) : "Intenta nuevamente.";
-      setMessage(`Error al guardar venta: ${detail}`); return false;
-    } finally { setLoading(false); }
+      setMessage("Error al guardar venta: " + detail); return false;
+    } finally { searsSubmitting.current = false; setLoading(false); }
   };
 
   return (
@@ -807,8 +859,8 @@ export default function PromoterSalesPage() {
             <p className="text-sm text-neutral-500 mt-1">
               {monthlyTickets}{" "}
               {monthlyTickets === 1
-                ? "venta registrada"
-                : "ventas registradas"}
+                ? "ticket registrado"
+                : "tickets registrados"}
             </p>
 
           </div>
@@ -871,7 +923,7 @@ export default function PromoterSalesPage() {
 
                         <p className="text-sm text-neutral-500 mt-1">
                           {day.tickets}{" "}
-                          {day.tickets === 1 ? "venta" : "ventas"} ·{" "}
+                          {day.tickets === 1 ? "ticket" : "tickets"} ·{" "}
                           {money(day.total)}
                         </p>
 
