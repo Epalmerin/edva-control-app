@@ -1,0 +1,82 @@
+# Push Money Sears — implementación y activación
+
+El acceso administrativo está dentro de Ventas Sears: `/admin/sales/sears-push`.
+Los supervisores con relación activa a Restonic · Sears tienen acceso al catálogo
+en `/supervisor/sales/sears-vendors`, no a los importes ni al archivo bancario.
+El formulario existente `/promoter/sales` exige un vendedor activo de la
+sucursal elegida. Las demás cadenas mantienen su flujo. No se añadió ninguna
+tarjeta al dashboard principal.
+
+## Puesta en producción (orden obligatorio)
+
+1. Verificar la migración y permisos en una base de pruebas. Realizar un respaldo
+   de producción. Aplicar la migración aditiva `*_sears_push_money.sql` solo
+   en el proyecto correcto. Por compatibilidad, el bloqueo de DB queda inicialmente
+   desactivado y los registros históricos se mantienen tal cual.
+2. Usar el catálogo administrativo del entorno autorizado para homologar tiendas
+   e importar el Excel original (primera hoja con encabezados Nombre Tienda,
+   Vendedor, Nombre, Banco, Clabe Interbancaria y Clase). El importador no
+   sobrescribe vendedores existentes ni adivina sucursales ambiguas. No importa
+   gerentes, otras clases, duplicados ni registros sin CLABE de 18 dígitos.
+   El número de cuenta se conserva como texto; las celdas numéricas con posible
+   pérdida de precisión se excluyen. Revisar datos y vigencia antes de activarlos.
+   La comprobación es de formato; no valida titularidad ni existencia bancaria.
+   Los vendedores sin datos completos pueden capturarse inactivos manualmente.
+   No subir el archivo real o datos personales al repositorio.
+3. Identificar sucursales con promotores activos pero sin vendedores activos:
+
+```sql
+select distinct s.id, s.name
+from public.stores s
+join public.employee_store_assignments esa on esa.store_id=s.id and esa.active is true
+join public.profiles p on p.id=esa.employee_id and p.active is true and p.role='PROMOTOR'
+where s.active is true
+  and upper(btrim(s.chain_name))='SEARS'
+  and upper(btrim(s.brand_name))='SISTEMAS DE DESCANSO LORD'
+  and not exists (select 1 from public.sears_sellers v where v.store_id=s.id and v.active)
+order by s.name;
+```
+
+   Corregir todas las sucursales operativas sin vendedores y verificar también
+   su relación activa a Restonic · Sears en account_stores y account_employees.
+4. Validar previsualización con un promotor de Sears, otro de una cadena distinta,
+   un supervisor y un administrador. El nuevo formulario no deja guardar sin un
+   vendedor activo; no desplegarlo a producción antes de completar la cobertura.
+5. Publicar el frontend y habilitar el bloqueo del backend de forma coordinada:
+
+```sql
+update private.sears_push_settings set require_seller=true where singleton;
+```
+
+   Esto también obliga a los clientes antiguos a seleccionar un vendedor. Pedir
+   a los usuarios actualizar su sesión si están en una versión anterior.
+   En caso de rollback, desactivar el flag y volver al anterior frontend; conservar
+   las tablas y los incentivos ya registrados.
+
+## Tarifas y pagos
+
+Se precargan las 41 combinaciones no vacías del tabulador autorizado, con fecha
+inicial de instalación. Los huecos del cuadro (por ejemplo, BOX King o NÄSTE
+Queen/King) no se convierten en cero: quedan sin tarifa. Para ventas
+retroactivas fuera de vigencia se requiere revisión. Crear una nueva tarifa con
+su fecha efectiva y recalcular únicamente registros pendientes de tarifa.
+Los importes ya calculados son instantáneas y no se modifican automáticamente.
+
+Cada venta nueva contemplada genera un registro de incentivo por SKU y ticket,
+no por promotor. Las unidades del mismo SKU deben agruparse en cantidad.
+Administración revisa, aprueba o cancela con motivo antes del pago; los registros
+pagados no pueden cancelarse ni pagarse por segunda vez. Una corrección de venta
+vinculada requiere cancelar el incentivo y registrar una nueva venta; el registro
+original se conserva. No se ejecutan transferencias: después de hacer el pago,
+se registra su referencia. Excel separa detalle y vendedores aprobados por pagar;
+el archivo contiene datos confidenciales y debe quedar bajo administración.
+No se backfillan ventas históricas.
+
+## Pruebas
+
+`npm run build` valida compilación y TypeScript. La prueba sintética de PostgreSQL
+se ejecuta con PGlite instalado y `node scripts/test-sears-push.mjs`
+(o con `PGLITE_MODULE` apuntando a su entrada ESM). No conecta a producción.
+Valida aislamiento, importación, permisos, tarifas, obligatoriedad, duplicados,
+cálculo y revisión/pagos. Complementar con pruebas funcionales sobre un ambiente
+de pruebas real antes de activar.

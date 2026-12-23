@@ -319,6 +319,7 @@ export default function AdminSalesPage() {
     0
   );
 
+  const isSearsView = selectedChain.trim().toUpperCase() === "SEARS" || (selectedChain === "TODAS" && accountName === "Restonic · Sears");
   const isSuburbiaView = selectedChain.trim().toUpperCase() === "SUBURBIA" ||
     (selectedChain === "TODAS" && visibleStores.length > 0 && visibleStores.every(isSuburbiaStore));
 
@@ -494,7 +495,7 @@ export default function AdminSalesPage() {
         <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4 mb-8">
           <div>
             <h1 className={`text-4xl font-bold text-neutral-800 ${isSuburbiaView ? salesStyles.pageTitle : ""}`}>
-              {isSuburbiaView ? "Ventas Suburbia" : "Concentrado de ventas"}
+              {isSuburbiaView ? "Ventas Suburbia" : isSearsView ? "Ventas Sears" : "Concentrado de ventas"}
             </h1>
 
             <p className="text-neutral-500 mt-2">
@@ -504,6 +505,7 @@ export default function AdminSalesPage() {
           </div>
 
           <div className="flex flex-wrap gap-3">
+            {isSearsView && <Link href="/admin/sales/sears-push" className="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-xl font-semibold">Vendedores y Push Money Sears</Link>}
             <Link href="/admin/suburbia-catalog" className="bg-white border border-neutral-300 text-neutral-800 px-4 py-3 rounded-xl font-semibold">Catálogo Suburbia</Link>
             <select
               value={selectedChain}
