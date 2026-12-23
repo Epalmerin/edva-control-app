@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import SuburbiaSalesOverview from "./SuburbiaSalesOverview";
 import salesStyles from "./SuburbiaSearsSales.module.css";
 import { isSuburbiaStore } from "@/lib/suburbia-products";
+import { countSalesTickets, isSearsStore } from "@/lib/sears-products";
 
 type SaleRecord = {
   id: string;
@@ -323,7 +324,7 @@ export default function AdminSalesPage() {
   const isSuburbiaView = selectedChain.trim().toUpperCase() === "SUBURBIA" ||
     (selectedChain === "TODAS" && visibleStores.length > 0 && visibleStores.every(isSuburbiaStore));
 
-  const tickets = filteredSales.length;
+  const tickets = countSalesTickets(filteredSales);
 
 
   const storesCount = visibleStores.length;
@@ -372,7 +373,6 @@ export default function AdminSalesPage() {
       const group = map.get(key)!;
 
       group.total += Number(sale.amount || 0);
-      group.tickets += 1;
       group.sales.push(sale);
 
       if (sale.profiles?.email) {
@@ -380,7 +380,7 @@ export default function AdminSalesPage() {
       }
     });
 
-    return Array.from(map.values()).sort((a, b) => {
+    return Array.from(map.values()).map(group => ({ ...group, tickets: countSalesTickets(group.sales) })).sort((a, b) => {
       if (a.chain !== b.chain) {
         return a.chain.localeCompare(b.chain, "es");
       }
@@ -710,7 +710,7 @@ export default function AdminSalesPage() {
                                   SKU: {sale.sku || "N/A"} · Modelo:{" "}
                                   {sale.model || "N/A"}
                                 </p>
-                                {sale.stores?.chain_name?.trim().toUpperCase() === "SUBURBIA" && (
+                                {(sale.stores?.chain_name?.trim().toUpperCase() === "SUBURBIA" || isSearsStore(sale.stores ?? undefined)) && (
                                   <p className="text-xs text-neutral-400 mt-1">Tamaño: {sale.size || "No registrado"} · Cantidad: {sale.quantity ?? 1}</p>
                                 )}
                               </div>

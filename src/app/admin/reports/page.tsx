@@ -5,6 +5,7 @@ import Sidebar from "@/components/Sidebar";
 import { supabase } from "@/lib/supabase";
 import * as XLSX from "xlsx";
 import { buildSuburbiaCommissions } from "./suburbia-commissions";
+import { countSalesTickets } from "@/lib/sears-products";
 
 type LoadingState = false | "excel" | "photos" | "catalogs";
 
@@ -262,6 +263,8 @@ export default function ReportsPage() {
 
     try {
       const includeCommissions = selectedChain.trim().toUpperCase() === "SUBURBIA";
+      const includeSears = selectedChain.trim().toUpperCase() === "SEARS";
+      const includeProductDetail = includeCommissions || includeSears;
       const stores = await readAllRows<Store>((from, to) =>
         supabase
           .from("stores")
@@ -571,7 +574,7 @@ export default function ReportsPage() {
           Marca: store?.brand_name || "",
           SKU: item.sku || "",
           "Producto/Modelo": item.model || "",
-          ...(includeCommissions ? { Tamaño: item.size || "No registrado", Cantidad: item.quantity ?? 1 } : {}),
+          ...(includeProductDetail ? { Tamaño: item.size || "No registrado", Cantidad: item.quantity ?? 1 } : {}),
           Ticket: item.ticket_number || "",
           Precio: moneyValue(item.amount),
           "Cuota promotor": employeeTarget,
@@ -599,7 +602,7 @@ export default function ReportsPage() {
         const model = item.model || "SIN MODELO";
         const store = singleRelation(item.stores);
         const storeName = store?.name || "SIN TIENDA";
-        const key = `${storeName}|${sku}|${model}${includeCommissions ? `|${item.size || ""}` : ""}`;
+        const key = `${storeName}|${sku}|${model}${includeProductDetail ? `|${item.size || ""}` : ""}`;
         const existing =
           productMap.get(key) || {
             sku,
@@ -612,7 +615,7 @@ export default function ReportsPage() {
             total: 0,
           };
 
-        existing.units += includeCommissions ? (item.quantity ?? 1) : 1;
+        existing.units += includeProductDetail ? (item.quantity ?? 1) : 1;
         existing.total += moneyValue(item.amount);
         productMap.set(key, existing);
       });
@@ -623,8 +626,8 @@ export default function ReportsPage() {
         Marca: item.brand,
         SKU: item.sku,
         "Producto/Modelo": item.model,
-        ...(includeCommissions ? { Tamaño: item.size } : {}),
-        ...(includeCommissions ? { Colchones: item.units } : { "Piezas/Tickets": item.units }),
+        ...(includeProductDetail ? { Tamaño: item.size } : {}),
+        ...(includeCommissions ? { Colchones: item.units } : includeSears ? { "Piezas/juegos": item.units } : { "Piezas/Tickets": item.units }),
         "Venta total": item.total,
         "Precio promedio": item.units > 0 ? item.total / item.units : 0,
       }));
@@ -663,6 +666,7 @@ export default function ReportsPage() {
           "Pendiente por cubrir": totals.pending,
           "Asistencias registradas": attendanceSheet.length,
           "Ventas registradas": salesSheet.length,
+          ...(includeSears ? { "Tickets de venta": countSalesTickets(salesData.map(sale => ({ ...sale, stores: singleRelation(sale.stores) }))) } : {}),
           Incidencias: incidencesSheet.length,
           ...(commissions ? {
             Colchones: commissions.units,

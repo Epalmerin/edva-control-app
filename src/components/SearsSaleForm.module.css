@@ -5,3 +5,15 @@
 .results button:focus-visible { outline:3px solid #cc1f39; outline-offset:-3px; }
 .results strong { display:block; font-size:14px; line-height:1.5; }
 .results span { display:block; font-family:ui-monospace,monospace; font-size:12px; color:#705f69; margin-top:4px; }
+
+.addProduct { display:block; width:100%; margin:0 0 20px; padding:13px 14px; min-height:48px; border:1px dashed var(--sale-red); border-radius:12px; background:var(--sale-card); color:var(--sale-red); font:600 14px Arial,sans-serif; cursor:pointer; }
+.removeProduct { align-self:flex-end; min-height:40px; padding:8px 12px; border:1px solid var(--sale-line); border-radius:9px; background:var(--sale-card); color:var(--sale-red); font:600 12px Arial,sans-serif; cursor:pointer; }
+.addProduct:hover, .removeProduct:hover { background:var(--sale-soft); }
+.addProduct:focus-visible, .removeProduct:focus-visible { outline:3px solid var(--sale-red); outline-offset:3px; }
+.addProduct:disabled, .removeProduct:disabled { opacity:.55; cursor:not-allowed; }
+.ticketTotal { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; border-top:1px solid var(--sale-line); margin-bottom:20px; padding:16px 0 0; }
+.ticketTotal > div { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.ticketTotal span { font-size:14px; font-weight:700; }
+.ticketTotal small { font-size:12px; color:var(--sale-muted); }
+.ticketTotal strong { color:var(--sale-red); font-size:23px; line-height:1.25; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+@media(max-width:540px) { .ticketTotal strong { font-size:20px; } }
