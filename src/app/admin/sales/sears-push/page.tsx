@@ -5,6 +5,7 @@ import Link from "next/link";
 import SearsVendorCatalog, { type SearsStore } from "@/components/SearsVendorCatalog";
 import { supabase } from "@/lib/supabase";
 import { pushMonthRange, summarizePush, type PushSellerSummary } from "@/lib/sears-push-summary";
+import { appendPushReportSheets, reportSheet } from "@/lib/sears-push-export";
 
 type Entry = { id:string; seller_id:string; seller_name:string; seller_number:string; store_id:string; sale_date:string; ticket_number:string; sku:string; sale_model:string; size:string; quantity:number; unit_amount:number|null; amount:number|null; status:string; reason:string|null; payment_id:string|null };
 type Rate = { id:string; model:string; product_type:string; size:string; amount:number; valid_from:string };
@@ -136,17 +137,9 @@ export default function SearsPushPage() {
       const X=await import("xlsx");
       const file=X.utils.book_new();
       const allSellers=groups.flatMap(group=>group.sellers);
-      // These amounts use the same aggregation as the screen.
-      X.utils.book_append_sheet(file,X.utils.json_to_sheet(allSellers.map(g=>({
-        Tienda:storeName(g.storeId),Vendedor:sellerName(g),"No. vendedor":g.sellerNumber,
-        "Pendiente acumulado":(g.reviewCents+g.approvedCents)/100,"Por revisar":g.reviewCents/100,
-        "Aprobado por depositar":g.approvedCents/100,Pagado:g.paidCents/100,
-        "Sin tarifa":g.missingCount,"Importes por verificar":g.invalidCount,
-      }))),"Resumen por tienda");
-      X.utils.book_append_sheet(file,X.utils.json_to_sheet(visible.map(e=>{
-        const p=e.payment_id?paymentById.get(e.payment_id):undefined;
-        return {Tienda:storeName(e.store_id),Fecha:e.sale_date,Vendedor:e.seller_name,"No. vendedor":e.seller_number,Ticket:e.ticket_number,SKU:e.sku,Modelo:e.sale_model,Tamaño:e.size,Cantidad:e.quantity,"Push unitario":e.unit_amount,"Push total":e.amount,Estado:statuses[e.status],Referencia:p?.payment_reference||"",Motivo:e.reason||""};
-      })), "Detalle");
+      // Complete sale detail first, then a single consolidated row per seller.
+      // The detail-only status filter does not restrict the Excel report.
+      appendPushReportSheets(X,file,entries,groups,storeName,sellerName,paymentById);
       const approved=allSellers.filter(g=>g.approvedIds.length>0||g.invalidCount>0);
       const ids=[...new Set(approved.map(g=>g.sellerId))];
       const bankRows:{seller_id:string;clabe:string}[]=[];
@@ -159,8 +152,8 @@ export default function SearsPushPage() {
       }
       const bankMap=new Map(bankRows.map(b=>[b.seller_id,b.clabe]));
       const sellerMap=new Map(currentSellers.map(s=>[s.id,s]));
-      const depositRows:object[]=[];
-      const pendingRows:object[]=[];
+      const depositRows:Record<string,string|number|null>[]=[];
+      const pendingRows:Record<string,string|number|null>[]=[];
       for(const g of approved){
         const s=sellerMap.get(g.sellerId);
         const clabe=bankMap.get(g.sellerId)||"";
@@ -169,10 +162,11 @@ export default function SearsPushPage() {
         if(valid&&!g.invalidCount&&g.approvedIds.length)depositRows.push(row);
         else pendingRows.push({...row,Motivo:g.invalidCount?"Importe por verificar":"Datos bancarios incompletos"});
       }
-      X.utils.book_append_sheet(file,X.utils.json_to_sheet(depositRows),"Aprobados por pagar");
-      X.utils.book_append_sheet(file,X.utils.json_to_sheet(pendingRows),"Pendiente datos bancarios");
+      const bankHeaders=["Tienda","Vendedor","Número","Banco","CLABE","Total","Registros"];
+      X.utils.book_append_sheet(file,reportSheet(X,bankHeaders,depositRows,{widths:[34,38,16,20,24,20,16],money:["Total"]}),"Aprobados por pagar");
+      X.utils.book_append_sheet(file,reportSheet(X,[...bankHeaders,"Motivo"],pendingRows,{widths:[34,38,16,20,24,20,16,32],money:["Total"]}),"Pendiente datos bancarios");
       X.writeFile(file,"Push_Sears_"+(month||"acumulado")+".xlsx");
-      setMessage("Archivo descargado. Contiene datos bancarios confidenciales.");
+      setMessage("Archivo descargado: detalle completo de ventas y resumen por tienda. Contiene datos bancarios confidenciales.");
     }catch(e){setMessage(errorText(e));}
     finally{busyRef.current=false;setBusy(false);}
   }
@@ -266,7 +260,7 @@ export default function SearsPushPage() {
           </div>}
         </div>
         <div className="bg-white border rounded-2xl p-4 space-y-3">
-          <div className="flex flex-wrap justify-between gap-3 items-end"><div><h2 className="text-lg font-bold">Detalle de incentivos ({ready?visible.length:"—"})</h2><p className="text-sm text-neutral-600">El estado solo filtra el detalle; no cambia los saldos anteriores.</p></div>
+          <div className="flex flex-wrap justify-between gap-3 items-end"><div><h2 className="text-lg font-bold">Detalle de incentivos ({ready?visible.length:"—"})</h2><p className="text-sm text-neutral-600">El estado solo filtra este detalle; no cambia los saldos anteriores ni el Excel completo.</p></div>
           <label className="text-sm font-medium min-w-[180px]">Estado del detalle<select className={field} value={status} disabled={busy} onChange={e=>{setStatus(e.target.value);setDetailLimit(50);setCancel(null);}}><option value="">Todos</option>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label></div>
           {!ready?<p className="text-sm text-neutral-500">{loading?"Cargando…":"Detalle no disponible."}</p>:visible.length===0?<p className="text-sm text-neutral-500">No hay registros para este filtro.</p>:<div className="divide-y">{visible.slice(0,detailLimit).map(e=><div key={e.id} className="py-3 grid gap-2 md:grid-cols-[2fr_2fr_1fr_2fr] items-center text-sm"><div><p className="font-semibold">{e.seller_name} · #{e.seller_number}</p><p className="text-neutral-500">{storeName(e.store_id)} · {e.sale_date}</p></div><div><p>{e.sale_model} · {e.size}</p><p className="text-neutral-500">Ticket {e.ticket_number} · SKU {e.sku} · {e.quantity} u.</p></div><div><p className="font-bold">{money(e.amount)}</p><p className={e.status==="NEEDS_RATE"?"text-amber-700":"text-neutral-600"}>{statuses[e.status]}</p>{e.payment_id&&<p className="text-xs break-all">Ref. {paymentById.get(e.payment_id)?.payment_reference||"Registrada"}</p>}</div><div className="flex gap-2 flex-wrap">
             {e.status==="REVIEW"&&<button disabled={busy} className={button} onClick={()=>void review(e.id,"approve")}>Aprobar</button>}
