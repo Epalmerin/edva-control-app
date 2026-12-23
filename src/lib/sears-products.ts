@@ -3,7 +3,7 @@ import type { SuburbiaSaleInput } from "./suburbia-products";
 export const SEARS_CHAIN = "SEARS";
 export const SEARS_BRAND = "SISTEMAS DE DESCANSO LORD";
 export type SearsProduct = { id: string; chain_name: string; brand_name: string; sku: string; model: string; size: string };
-export type SearsSaleInput = SuburbiaSaleInput;
+export type SearsSaleInput = SuburbiaSaleInput & { sears_seller_id: string | null };
 const normalize = (value: string | null | undefined) => (value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
 
 export function isSearsStore(store: { chain_name: string | null; brand_name: string | null } | undefined) {
