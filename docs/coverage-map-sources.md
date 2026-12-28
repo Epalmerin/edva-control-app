@@ -1,7 +1,7 @@
 # Cartografía del mapa de cobertura
 - Natural Earth, Admin 0 Countries (1:110m, dominio público), https://www.naturalearthdata.com/downloads/110m-cultural-vectors/110m-admin-0-countries/
 - Límites administrativos: Basemap data 2.0.0, licencia MIT. Los trazos fueron simplificados para visualización, no para navegación ni determinación legal de fronteras.
-- Los puntos de las sucursales se obtienen de las asignaciones actuales del dashboard, no se almacenan en este archivo ni se envían a servicios cartográficos externos.
+- Los puntos de las sucursales se obtienen de los registros de asistencia de promotores activos durante el día, con el rango horario y la cuenta del dashboard, no se almacenan en este archivo ni se envían a servicios cartográficos externos.
 
 ## Basemap MIT
 Copyright (c) 2011 Jeffrey Whitaker
