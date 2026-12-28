@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Sidebar from "@/components/Sidebar";
-import CoverageMap from "@/components/CoverageMap";
+import CoverageMap, { type CoverageReport } from "@/components/CoverageMap";
 import { supabase } from "@/lib/supabase";
 import { getAttendanceState } from "@/lib/attendance-status";
 
@@ -15,13 +15,9 @@ type Assignment = {
     rest_days: number[] | null;
   } | null;
   stores: {
-    id: string;
     name: string;
     chain_name: string | null;
     brand_name: string | null;
-    latitude: number | null;
-    longitude: number | null;
-    active: boolean | null;
   } | null;
 };
 
@@ -61,6 +57,44 @@ function getMexicoTodayRange() {
   };
 }
 
+// Query actual attendance locations, not assigned stores. Keep the existing
+// ENTRY-only query for the dashboard's unrelated entry-coverage indicators.
+async function fetchDailyCoverage(
+  start: string,
+  end: string,
+  promoterIds: string[],
+  storeIds: string[] | null,
+): Promise<CoverageReport[]> {
+  if (!promoterIds.length || (storeIds !== null && !storeIds.length)) return [];
+  const reports: CoverageReport[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    let query = supabase.from("attendance_records")
+      .select("id, employee_id, profiles:employee_id (name), stores:store_id (id, name, chain_name, brand_name, latitude, longitude)")
+      .gte("created_at", start).lt("created_at", end)
+      .in("employee_id", promoterIds)
+      .not("store_id", "is", null)
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (storeIds !== null) query = query.in("store_id", storeIds);
+    const { data, error } = await query;
+    if (error) throw error;
+    const rows = (data || []) as unknown as Array<{
+      employee_id: string;
+      profiles: CoverageReport["profiles"] | NonNullable<CoverageReport["profiles"]>[];
+      stores: CoverageReport["stores"] | NonNullable<CoverageReport["stores"]>[];
+    }>;
+    for (const row of rows) {
+      reports.push({
+        employee_id: row.employee_id,
+        profiles: Array.isArray(row.profiles) ? row.profiles[0] || null : row.profiles,
+        stores: Array.isArray(row.stores) ? row.stores[0] || null : row.stores,
+      });
+    }
+    if (rows.length < pageSize) return reports;
+  }
+}
+
 export default function AdminPage() {
   const [employees, setEmployees] = useState(0);
   const [attendanceToday, setAttendanceToday] = useState(0);
@@ -69,6 +103,8 @@ export default function AdminPage() {
   const [routeRecordsToday, setRouteRecordsToday] = useState(0);
 
   const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [coverageReports, setCoverageReports] = useState<CoverageReport[]>([]);
+  const [coverageError, setCoverageError] = useState(false);
   const [attendanceEntries, setAttendanceEntries] = useState<
     AttendanceRecord[]
   >([]);
@@ -90,6 +126,8 @@ export default function AdminPage() {
       setMessage("");
       setAssignments([]);
       setAttendanceEntries([]);
+      setCoverageReports([]);
+      setCoverageError(false);
       setActiveAccountName(id === "all" ? "Todas las cuentas" : "Cuenta seleccionada");
       setActiveAccountId(id);
       setAccountChange((value) => value + 1);
@@ -113,6 +151,8 @@ export default function AdminPage() {
     setMessage("");
     setAssignments([]);
     setAttendanceEntries([]);
+    setCoverageReports([]);
+    setCoverageError(false);
 
     try {
       const { date, start, end } = getMexicoTodayRange();
@@ -169,7 +209,7 @@ export default function AdminPage() {
         .gte("created_at", start).lt("created_at", end);
       let assignmentsQuery = supabase.from("employee_store_assignments")
         .select(`employee_id, profiles:employee_id (name, email, rest_days),
-          stores:store_id (id, name, chain_name, brand_name, latitude, longitude, active)`)
+          stores:store_id (name, chain_name, brand_name)`)
         .eq("active", true);
       let entriesQuery = supabase.from("attendance_records")
         .select("employee_id, type, stores:store_id (chain_name)")
@@ -196,13 +236,16 @@ export default function AdminPage() {
       const noEmployees = specificAccount && !employeeIds.length;
       const noStores = specificAccount && !storeIds.length;
       const [attendanceResult, salesResult, incidencesResult, routeRecordsResult,
-        assignmentsResult, entriesResult] = await Promise.all([
+        assignmentsResult, entriesResult, coverageResult] = await Promise.all([
         noEmployees || noStores ? emptyResult : attendanceQuery,
         noStores ? emptyResult : salesQuery,
         noEmployees ? emptyResult : incidencesQuery,
         noEmployees || noStores ? emptyResult : routesQuery,
         !promoterIds.length || noStores ? emptyResult : assignmentsQuery,
         !promoterIds.length || noStores ? emptyResult : entriesQuery,
+        fetchDailyCoverage(start, end, promoterIds, specificAccount ? storeIds : null)
+          .then(data => ({ data, error: false }))
+          .catch(() => ({ data: [] as CoverageReport[], error: true })),
       ]);
       for (const result of [attendanceResult, salesResult, incidencesResult,
         routeRecordsResult, assignmentsResult, entriesResult]) {
@@ -212,6 +255,8 @@ export default function AdminPage() {
 
       setActiveAccountName(accountName);
       setOperationDate(date);
+      setCoverageReports(coverageResult.data);
+      setCoverageError(coverageResult.error);
       setEmployees(employeesResult.count || 0);
       setAttendanceToday(attendanceResult.count || 0);
       setSalesToday(salesResult.count || 0);
@@ -434,11 +479,12 @@ export default function AdminPage() {
         </div>
 
         <CoverageMap
-          key={activeAccountId || "all"}
-          assignments={assignments}
+          key={`${activeAccountId || "all"}-${operationDate}`}
+          reports={coverageReports}
           loading={loading}
-          error={Boolean(message)}
+          error={Boolean(message) || coverageError}
           accountName={activeAccountName}
+          operationDate={operationDate}
         />
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 mb-8">

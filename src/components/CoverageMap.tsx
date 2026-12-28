@@ -3,7 +3,7 @@
 import { useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { MAP_WIDTH, MAP_HEIGHT, MEXICO_OUTLINE, MEXICO_STATE_LINES, projectMexico } from "@/lib/mexico-map";
 
-export type CoverageAssignment = {
+export type CoverageReport = {
   employee_id: string;
   profiles: { name: string } | null;
   stores: {
@@ -13,7 +13,6 @@ export type CoverageAssignment = {
     brand_name: string | null;
     latitude: number | string | null;
     longitude: number | string | null;
-    active: boolean | null;
   } | null;
 };
 
@@ -53,13 +52,13 @@ type StorePoint = {
   promoters: Map<string, string>;
 };
 
-export function collectCoverage(assignments: CoverageAssignment[]) {
+export function collectCoverage(reports: CoverageReport[]) {
   const points = new Map<string, StorePoint>();
   const invalid = new Set<string>();
 
-  for (const assignment of assignments) {
-    const store = assignment.stores;
-    if (!store?.id || store.active !== true) continue;
+  for (const report of reports) {
+    const store = report.stores;
+    if (!store?.id) continue;
     if (store.latitude === null || store.longitude === null ||
       String(store.latitude).trim() === "" || String(store.longitude).trim() === "") {
       invalid.add(store.id);
@@ -81,7 +80,7 @@ export function collectCoverage(assignments: CoverageAssignment[]) {
       };
       points.set(store.id, point);
     }
-    point.promoters.set(assignment.employee_id, assignment.profiles?.name?.trim() || "Promotor asignado");
+    point.promoters.set(report.employee_id, report.profiles?.name?.trim() || "Promotor");
   }
   return { points: Array.from(points.values()).sort((a, b) => a.name.localeCompare(b.name, "es")), invalidCount: invalid.size };
 }
@@ -117,14 +116,15 @@ const CITIES = [
 ] as const;
 
 export default function CoverageMap({
-  assignments, loading, error, accountName,
+  reports, loading, error, accountName, operationDate,
 }: {
-  assignments: CoverageAssignment[];
+  reports: CoverageReport[];
   loading: boolean;
   error: boolean;
   accountName: string;
+  operationDate: string;
 }) {
-  const { points, invalidCount } = useMemo(() => collectCoverage(assignments), [assignments]);
+  const { points, invalidCount } = useMemo(() => collectCoverage(reports), [reports]);
   const [chain, setChain] = useState("");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState("");
@@ -190,13 +190,13 @@ export default function CoverageMap({
     <section className="mb-8 min-w-0 rounded-2xl bg-white p-4 shadow-md sm:p-6" aria-labelledby="coverage-map-title">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="coverage-map-title" className="text-xl font-bold text-neutral-800 sm:text-2xl">Cobertura nacional</h2>
-          <p className="mt-1 text-sm text-neutral-500">{accountName} · Sucursales con promotores activos asignados.</p>
+          <h2 id="coverage-map-title" className="text-xl font-bold text-neutral-800 sm:text-2xl">Cobertura nacional de hoy</h2>
+          <p className="mt-1 text-sm text-neutral-500">{accountName} · {operationDate.split("-").reverse().join("/")} · Solo sucursales con asistencia registrada.</p>
         </div>
         {!loading && !error && (
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600">
-            <span><strong className="text-neutral-900">{visiblePoints.length}</strong> sucursales</span>
-            <span><strong className="text-neutral-900">{promoters}</strong> promotores</span>
+            <span><strong className="text-neutral-900">{visiblePoints.length}</strong> sucursales con asistencia</span>
+            <span><strong className="text-neutral-900">{promoters}</strong> promotores que reportaron</span>
             <span><strong className="text-neutral-900">{new Set(visiblePoints.map(p => p.chain)).size}</strong> cadenas</span>
           </div>
         )}
@@ -223,7 +223,7 @@ export default function CoverageMap({
             <div className="min-w-0">
               <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                 <svg
-                  aria-label="Mapa de México de cobertura de sucursales. El listado permite seleccionar cada sucursal."
+                  aria-label="Mapa de México de sucursales con asistencia del día. El listado permite seleccionar cada sucursal."
                   role="img" className="block aspect-[1000/650] w-full select-none"
                   style={{ cursor: dragging ? "grabbing" : view.zoom > 1 ? "grab" : "default", touchAction: view.zoom > 1 ? "none" : "pan-y" }}
                   viewBox={`${view.x} ${view.y} ${MAP_WIDTH / view.zoom} ${MAP_HEIGHT / view.zoom}`}
@@ -253,12 +253,12 @@ export default function CoverageMap({
                   <button type="button" onClick={() => setView(DEFAULT_VIEW)} aria-label="Restablecer mapa nacional" className="h-9 w-9 border-t border-neutral-200 text-sm font-semibold text-neutral-800 hover:bg-neutral-100">↺</button>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-neutral-500">Selecciona una tienda o acércate con +. Al ampliar puedes arrastrar el mapa. Cada punto es una sucursal; las ubicaciones cercanas pueden superponerse.</p>
+              <p className="mt-2 text-xs text-neutral-500">Selecciona una tienda o acércate con +. Al ampliar puedes arrastrar el mapa. Cada punto es una sucursal con al menos un registro de asistencia del día; los puntos cercanos pueden superponerse.</p>
             </div>
             <div className="min-w-0">
               <h3 className="mb-2 text-sm font-bold text-neutral-800">Sucursales ({visiblePoints.length})</h3>
               <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-neutral-200 p-2 xl:max-h-80">
-                {visiblePoints.length === 0 && <p className="p-2 text-sm text-neutral-500">No hay sucursales para estos filtros.</p>}
+                {visiblePoints.length === 0 && <p className="p-2 text-sm text-neutral-500">{points.length === 0 ? "Todavía no hay sucursales con asistencia registrada para el día." : "No hay sucursales para estos filtros."}</p>}
                 {visiblePoints.map(p => (
                   <button key={p.id} type="button" onClick={() => selectStore(p, true)} aria-pressed={p.id === selectedId} className={`flex w-full items-start gap-2 rounded-lg p-2 text-left text-sm hover:bg-neutral-100 ${selectedId === p.id ? "bg-neutral-100 ring-1 ring-neutral-300" : ""}`}>
                     <span aria-hidden="true" className="mt-1 h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: chainColor(p.chain) }} />
@@ -270,7 +270,7 @@ export default function CoverageMap({
                 <div className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm" aria-live="polite">
                   <p className="font-bold text-neutral-800">{selected.name}</p>
                   <p className="mt-1 text-xs text-neutral-600">{selected.chain}{selected.brand && ` · ${selected.brand}`}</p>
-                  <p className="mt-3 text-xs font-semibold text-neutral-700">Promotores asignados: {selected.promoters.size}</p>
+                  <p className="mt-3 text-xs font-semibold text-neutral-700">Promotores que reportaron hoy: {selected.promoters.size}</p>
                   <ul className="mt-1 max-h-24 space-y-1 overflow-y-auto text-xs text-neutral-600">
                     {[...selected.promoters].map(([id, name]) => <li key={id}>{name}</li>)}
                   </ul>
@@ -284,7 +284,7 @@ export default function CoverageMap({
             </button>)}
           </div>}
           {invalidCount > 0 && <p className="mt-3 text-xs font-medium text-amber-700">{invalidCount} sucursal(es) sin coordenadas válidas en el catálogo; no se muestran en el mapa.</p>}
-          <p className="mt-3 text-[11px] text-neutral-500">Coordenadas del catálogo EDVA · Cartografía: Natural Earth / Basemap.</p>
+          <p className="mt-3 text-[11px] text-neutral-500">Asistencia del día (hora de Ciudad de México) · Coordenadas del catálogo EDVA · Natural Earth / Basemap.</p>
         </>
       )}
     </section>
