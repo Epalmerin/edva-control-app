@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Sidebar from "@/components/Sidebar";
+import CoverageMap from "@/components/CoverageMap";
 import { supabase } from "@/lib/supabase";
 import { getAttendanceState } from "@/lib/attendance-status";
 
@@ -14,9 +15,13 @@ type Assignment = {
     rest_days: number[] | null;
   } | null;
   stores: {
+    id: string;
     name: string;
     chain_name: string | null;
     brand_name: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    active: boolean | null;
   } | null;
 };
 
@@ -164,7 +169,7 @@ export default function AdminPage() {
         .gte("created_at", start).lt("created_at", end);
       let assignmentsQuery = supabase.from("employee_store_assignments")
         .select(`employee_id, profiles:employee_id (name, email, rest_days),
-          stores:store_id (name, chain_name, brand_name)`)
+          stores:store_id (id, name, chain_name, brand_name, latitude, longitude, active)`)
         .eq("active", true);
       let entriesQuery = supabase.from("attendance_records")
         .select("employee_id, type, stores:store_id (chain_name)")
@@ -427,6 +432,14 @@ export default function AdminPage() {
             </p>
           </div>
         </div>
+
+        <CoverageMap
+          key={activeAccountId || "all"}
+          assignments={assignments}
+          loading={loading}
+          error={Boolean(message)}
+          accountName={activeAccountName}
+        />
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 mb-8">
           <div className="xl:col-span-2 bg-white rounded-2xl shadow-md p-6">
