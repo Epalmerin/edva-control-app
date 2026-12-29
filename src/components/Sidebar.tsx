@@ -162,6 +162,10 @@ export default function Sidebar({
               Empleados
             </Link>
 
+            <Link href="/admin/credentials" className="bg-neutral-800 hover:bg-neutral-700 transition px-4 py-3 rounded-xl">
+              Credenciales
+            </Link>
+
             <Link
               href="/admin/meal-reminders"
               className="bg-neutral-800 hover:bg-neutral-700 transition px-4 py-3 rounded-xl"
@@ -199,6 +203,10 @@ export default function Sidebar({
               className="bg-red-500 hover:bg-red-600 transition px-4 py-3 rounded-xl font-medium"
             >
               Asistencia
+            </Link>
+
+            <Link href="/rh/credentials" className="bg-neutral-800 hover:bg-neutral-700 transition px-4 py-3 rounded-xl">
+              Credenciales
             </Link>
 
             <Link
