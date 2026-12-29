@@ -20,6 +20,7 @@ function loadRoute(name, state) {
   mod.paths = Module._nodeModulePaths(path.dirname(file));
   const ordinaryRequire = mod.require.bind(mod);
   mod.require = (id) => {
+    if (id === '@/lib/sears-cellphone') return require('../src/lib/sears-cellphone.ts');
     if (id !== '@supabase/supabase-js') return ordinaryRequire(id);
     return { createClient: () => ({
       auth: {
