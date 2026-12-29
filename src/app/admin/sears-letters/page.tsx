@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import { supabase } from "@/lib/supabase";
+import {
+  CELLPHONE_DETAILS_COLUMNS,
+  cellphoneFieldsFromDetails,
+  emptyCellphoneFields,
+  missingCellphoneFields,
+  type EmployeeCellphoneDetails,
+} from "@/lib/sears-cellphone";
 
 type EmployeeOption = {
   id: string;
@@ -45,6 +52,7 @@ type FormState = {
   imei: string;
   phoneBrand: string;
   phoneColor: string;
+  includeCellphone: boolean;
 };
 
 const initialForm: FormState = {
@@ -55,9 +63,8 @@ const initialForm: FormState = {
   validityEndDate: "",
   workDays: "",
   workSchedule: "",
-  imei: "",
-  phoneBrand: "",
-  phoneColor: "",
+  ...emptyCellphoneFields,
+  includeCellphone: true,
 };
 
 const relation = <T,>(value: T | T[] | null): T | null =>
@@ -71,6 +78,10 @@ export default function SearsLettersPage() {
   const [selectedEmployee, setSelectedEmployee] =
     useState<EmployeeProfile | null>(null);
   const [loadingEmployee, setLoadingEmployee] = useState(false);
+  const [cellphoneStatus, setCellphoneStatus] = useState<
+    "idle" | "complete" | "partial" | "missing" | "error"
+  >("idle");
+  const employeeRequest = useRef(0);
   const [generating, setGenerating] = useState(false);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"success" | "error">("success");
@@ -107,66 +118,119 @@ export default function SearsLettersPage() {
     loadEmployees();
   }, []);
 
-  const updateField = (field: keyof FormState, value: string) => {
+  const updateField = <K extends keyof FormState,>(field: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
 
   const handleEmployeeChange = async (employeeId: string) => {
+    const requestId = ++employeeRequest.current;
     setMessage("");
     setSelectedEmployee(null);
-    setForm((current) => ({ ...current, employeeId }));
+    setCellphoneStatus("idle");
+    setForm((current) => ({
+      ...current,
+      employeeId,
+      ...emptyCellphoneFields,
+      includeCellphone: true,
+    }));
 
-    if (!employeeId) return;
-
-    setLoadingEmployee(true);
-
-    const [{ data: profile, error }, { data: assignments }] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select(
-          "id, name, first_name, paternal_last_name, maternal_last_name, nss, work_days, work_start_time, work_end_time"
-        )
-        .eq("id", employeeId)
-        .single<EmployeeProfile>(),
-      supabase
-        .from("employee_store_assignments")
-        .select(
-          `
-          stores:store_id (
-            name
-          )
-        `
-        )
-        .eq("employee_id", employeeId)
-        .eq("active", true)
-        .returns<StoreAssignment[]>(),
-    ]);
-
-    if (error || !profile) {
-      setMessageType("error");
-      setMessage("No fue posible cargar los datos del empleado.");
+    if (!employeeId) {
       setLoadingEmployee(false);
       return;
     }
 
-    const firstStore = relation(assignments?.[0]?.stores || null);
-    const start = formatTime(profile.work_start_time);
-    const end = formatTime(profile.work_end_time);
+    setLoadingEmployee(true);
 
-    setSelectedEmployee(profile);
-    setForm((current) => ({
-      ...current,
-      employeeId,
-      storeName: current.storeName || firstStore?.name || "",
-      workDays: current.workDays || profile.work_days || "",
-      workSchedule: current.workSchedule || (start && end ? `de ${start} a ${end}` : ""),
-    }));
-    setLoadingEmployee(false);
+    try {
+      const [
+        { data: profile, error },
+        { data: assignments },
+        { data: cellphone, error: cellphoneError },
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select(
+            "id, name, first_name, paternal_last_name, maternal_last_name, nss, work_days, work_start_time, work_end_time"
+          )
+          .eq("id", employeeId)
+          .single<EmployeeProfile>(),
+        supabase
+          .from("employee_store_assignments")
+          .select("stores:store_id(name)")
+          .eq("employee_id", employeeId)
+          .eq("active", true)
+          .returns<StoreAssignment[]>(),
+        Promise.resolve(
+          supabase
+            .from("employee_cellphone_details")
+            .select(CELLPHONE_DETAILS_COLUMNS)
+            .eq("employee_id", employeeId)
+            .maybeSingle<EmployeeCellphoneDetails>()
+        ).catch(() => ({ data: null, error: true })),
+      ]);
+
+      if (requestId !== employeeRequest.current) return;
+
+      if (error || !profile) {
+        setMessageType("error");
+        setMessage("No fue posible cargar los datos del empleado.");
+        return;
+      }
+
+      const firstStore = relation(assignments?.[0]?.stores || null);
+      const start = formatTime(profile.work_start_time);
+      const end = formatTime(profile.work_end_time);
+      const cellphoneFields = cellphoneError
+        ? { ...emptyCellphoneFields }
+        : cellphoneFieldsFromDetails(cellphone);
+      setCellphoneStatus(
+        cellphoneError
+          ? "error"
+          : !cellphone
+            ? "missing"
+            : missingCellphoneFields(cellphoneFields).length === 0
+              ? "complete"
+              : "partial"
+      );
+
+      setSelectedEmployee(profile);
+      setForm((current) => ({
+        ...current,
+        employeeId,
+        storeName: current.storeName || firstStore?.name || "",
+        workDays: current.workDays || profile.work_days || "",
+        workSchedule: current.workSchedule || (start && end ? "de " + start + " a " + end : ""),
+        ...cellphoneFields,
+      }));
+    } catch {
+      if (requestId !== employeeRequest.current) return;
+      setMessageType("error");
+      setMessage("No fue posible cargar los datos del empleado.");
+    } finally {
+      if (requestId === employeeRequest.current) setLoadingEmployee(false);
+    }
   };
 
   const handleGenerate = async (event: React.FormEvent) => {
     event.preventDefault();
     setMessage("");
+    if (!selectedEmployee || selectedEmployee.id !== form.employeeId || loadingEmployee) {
+      setMessageType("error");
+      setMessage("Selecciona un empleado y espera a que se carguen sus datos.");
+      return;
+    }
+
+    const missing = form.includeCellphone ? missingCellphoneFields(form) : [];
+    if (missing.length > 0) {
+      setMessageType("error");
+      setMessage(
+        "Faltan datos válidos para la carta de celular: " +
+          missing.join(", ") +
+          ". Complétalos o desmarca la carta de celular para generar las otras dos."
+      );
+      return;
+    }
+
     setGenerating(true);
 
     const { data: sessionData } = await supabase.auth.getSession();
@@ -210,7 +274,11 @@ export default function SearsLettersPage() {
       window.URL.revokeObjectURL(url);
 
       setMessageType("success");
-      setMessage("Cartas Sears generadas correctamente.");
+      setMessage(
+        form.includeCellphone
+          ? "Cartas Sears generadas correctamente."
+          : "Las dos cartas Sears (sin carta de celular) se generaron correctamente."
+      );
     } catch (error: unknown) {
       setMessageType("error");
       setMessage(
@@ -231,7 +299,7 @@ export default function SearsLettersPage() {
         <div className="max-w-6xl">
           <h1 className="text-4xl font-bold text-neutral-800">Cartas Sears</h1>
           <p className="text-neutral-500 mt-2 mb-8">
-            Genera carta de ingreso, carta de celular y nuevo formato en un solo archivo.
+            Genera carta de ingreso, nuevo formato y, cuando corresponda, carta de celular en un solo archivo.
           </p>
 
           <form onSubmit={handleGenerate} className="space-y-6">
@@ -250,7 +318,7 @@ export default function SearsLettersPage() {
                     value={form.employeeId}
                     onChange={(event) => handleEmployeeChange(event.target.value)}
                     required
-                    disabled={loadingEmployee}
+                    disabled={loadingEmployee || generating}
                   >
                     <option value="">Selecciona empleado</option>
                     {employees.map((employee) => (
@@ -314,26 +382,57 @@ export default function SearsLettersPage() {
             </FormSection>
 
             <FormSection title="Carta de celular">
+              <div className="md:col-span-2 xl:col-span-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  <input
+                    type="checkbox"
+                    checked={form.includeCellphone}
+                    disabled={loadingEmployee || generating}
+                    onChange={(event) =>
+                      updateField("includeCellphone", event.target.checked)
+                    }
+                  />
+                  Incluir carta de celular en el ZIP
+                </label>
+                {form.employeeId && (
+                  <p role="status" className="text-sm text-neutral-600">
+                    {loadingEmployee
+                      ? "Consultando datos de celular..."
+                      : cellphoneStatus === "complete"
+                        ? "Datos de celular recuperados del registro del empleado. Puedes revisarlos o corregirlos para esta carta."
+                        : cellphoneStatus === "partial"
+                          ? "El registro de celular está incompleto. Completa los campos faltantes o desmarca esta carta para generar las otras dos."
+                          : cellphoneStatus === "missing"
+                            ? "Este empleado no tiene celular registrado. Puedes capturar los datos o generar las otras dos cartas sin la de celular."
+                            : cellphoneStatus === "error"
+                              ? "No se pudo consultar el registro de celular. Verifica y captura los datos manualmente, o genera las otras dos cartas."
+                              : ""}
+                  </p>
+                )}
+              </div>
               <TextInput
                 label="IMEI"
                 value={form.imei}
                 onChange={(value) => updateField("imei", value)}
-                placeholder="Ej. 862070073555922/32"
-                required
+                placeholder="15 dígitos; admite sufijo de 2 dígitos y doble IMEI"
+                required={form.includeCellphone}
+                disabled={!form.includeCellphone || loadingEmployee || generating}
               />
               <TextInput
-                label="Marca"
+                label="Marca/modelo"
                 value={form.phoneBrand}
                 onChange={(value) => updateField("phoneBrand", value)}
                 placeholder="Ej. GALAXY S24 ULTRA"
-                required
+                required={form.includeCellphone}
+                disabled={!form.includeCellphone || loadingEmployee || generating}
               />
               <TextInput
                 label="Color"
                 value={form.phoneColor}
                 onChange={(value) => updateField("phoneColor", value)}
                 placeholder="Ej. GRIS"
-                required
+                required={form.includeCellphone}
+                disabled={!form.includeCellphone || loadingEmployee || generating}
               />
             </FormSection>
 
@@ -341,16 +440,22 @@ export default function SearsLettersPage() {
               <div>
                 <p className="text-sm text-neutral-500">Salida</p>
                 <p className="font-semibold text-neutral-800">
-                  Se descargara un ZIP con las 3 cartas en Word.
+                  {form.includeCellphone
+                    ? "Se descargará un ZIP con las 3 cartas en Word."
+                    : "Se descargará un ZIP con 2 cartas en Word, sin carta de celular."}
                 </p>
               </div>
 
               <button
                 type="submit"
-                disabled={generating || loadingEmployee}
+                disabled={generating || loadingEmployee || !selectedEmployee}
                 className="bg-red-500 hover:bg-red-600 text-white font-semibold px-6 py-3 rounded-lg disabled:opacity-60"
               >
-                {generating ? "Generando cartas..." : "Generar 3 cartas"}
+                {generating
+                  ? "Generando cartas..."
+                  : form.includeCellphone
+                    ? "Generar 3 cartas"
+                    : "Generar 2 cartas"}
               </button>
             </div>
           </form>
@@ -396,6 +501,7 @@ function TextInput({
   placeholder,
   type = "text",
   required = false,
+  disabled = false,
 }: {
   label: string;
   value: string;
@@ -403,6 +509,7 @@ function TextInput({
   placeholder?: string;
   type?: string;
   required?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <div>
@@ -414,6 +521,7 @@ function TextInput({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         required={required}
+        disabled={disabled}
       />
     </div>
   );

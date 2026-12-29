@@ -3,6 +3,13 @@ import path from "path";
 import JSZip from "jszip";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  CELLPHONE_DETAILS_COLUMNS,
+  emptyCellphoneFields,
+  missingCellphoneFields,
+  resolveCellphoneFields,
+  type EmployeeCellphoneDetails,
+} from "@/lib/sears-cellphone";
 
 type SearsLettersPayload = {
   employeeId?: string;
@@ -15,6 +22,7 @@ type SearsLettersPayload = {
   imei?: string;
   phoneBrand?: string;
   phoneColor?: string;
+  includeCellphone?: boolean;
 };
 
 type Profile = {
@@ -192,9 +200,6 @@ export async function POST(request: Request) {
       ["validityEndDate", "Termino de vigencia"],
       ["workDays", "Dias de trabajo"],
       ["workSchedule", "Horario"],
-      ["imei", "IMEI"],
-      ["phoneBrand", "Marca"],
-      ["phoneColor", "Color"],
     ] as const;
 
     const missingBodyFields = requiredFields.filter(([key]) => !clean(body[key]));
@@ -233,6 +238,42 @@ export async function POST(request: Request) {
       return jsonError("El empleado debe tener nombre completo y NSS.", 400);
     }
 
+    // Keep the original three-letter request as the default for older callers.
+    // Only an explicit false omits the cellphone letter.
+    const includeCellphone = body.includeCellphone !== false;
+    let cellphoneFields = { ...emptyCellphoneFields };
+    if (includeCellphone) {
+      cellphoneFields = resolveCellphoneFields(body);
+      if (!cellphoneFields.imei || !cellphoneFields.phoneBrand || !cellphoneFields.phoneColor) {
+        const { data: details, error: detailsError } = await Promise.resolve(
+          supabase
+            .from("employee_cellphone_details")
+            .select(CELLPHONE_DETAILS_COLUMNS)
+            .eq("employee_id", employeeId)
+            .maybeSingle<EmployeeCellphoneDetails>()
+        ).catch(() => ({ data: null, error: true }));
+
+        if (detailsError) {
+          return jsonError(
+            "No fue posible consultar los datos de celular. Completa los datos manualmente o genera las otras dos cartas.",
+            503
+          );
+        }
+
+        cellphoneFields = resolveCellphoneFields(body, details);
+      }
+
+      const missing = missingCellphoneFields(cellphoneFields);
+      if (missing.length > 0) {
+        return jsonError(
+          "Faltan datos válidos para la carta de celular: " +
+            missing.join(", ") +
+            ". Complétalos o genera las otras dos cartas sin la de celular.",
+          400
+        );
+      }
+    }
+
     const variables: Record<string, string> = {
       DATE: formatLongDate(clean(body.date)),
       STORE_NAME: clean(body.storeName).toUpperCase(),
@@ -244,16 +285,18 @@ export async function POST(request: Request) {
       ),
       WORK_DAYS: clean(body.workDays),
       WORK_SCHEDULE: clean(body.workSchedule),
-      IMEI: clean(body.imei),
-      PHONE_BRAND: clean(body.phoneBrand).toUpperCase(),
-      PHONE_COLOR: clean(body.phoneColor).toUpperCase(),
+      IMEI: cellphoneFields.imei,
+      PHONE_BRAND: cellphoneFields.phoneBrand.toUpperCase(),
+      PHONE_COLOR: cellphoneFields.phoneColor.toUpperCase(),
     };
 
     const outputZip = new JSZip();
     const baseName = safeFileName(fullName || "empleado");
 
     await Promise.all(
-      templates.map(async (template) => {
+      templates.filter((template) =>
+        includeCellphone || template.outputName !== "Carta_Celular"
+      ).map(async (template) => {
         const docx = await renderDocx(template.path, variables);
         outputZip.file(`${template.outputName}_${baseName}.docx`, docx);
       })
