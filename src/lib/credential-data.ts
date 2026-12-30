@@ -10,7 +10,7 @@ export type CredentialProfile = {
   paternal_last_name: string | null; maternal_last_name: string | null;
   rfc: string | null; nss: string | null; sex: string | null;
 };
-export type CredentialStore = { id: string; name: string; brand_name: string | null };
+export type CredentialStore = { id: string; name: string; brand_name: string | null; chain_name: string | null };
 export type CredentialFields = {
   firstLine: string; secondLine: string; role: CredentialRole;
   storeName: string; brand: string; rfc: string; nss: string;
@@ -56,5 +56,47 @@ export function credentialFields(p: CredentialProfile, store: CredentialStore, i
   if (!dateValid(start) || !dateValid(end) || end < start) throw new Error("Revisa las fechas de ingreso y vigencia de la credencial.");
   const brand = (clean(store.brand_name) || clean(input.brand)).toUpperCase();
   if (!brand || brand.length > 70 || !clean(store.name) || store.name.length > 100) throw new Error("Completa marca y unidad de la credencial.");
-  return {firstLine,secondLine,role,storeName:store.name.toUpperCase(),brand,rfc,nss,start,end};
+  return {firstLine,secondLine,role,storeName:clean(store.chain_name).toUpperCase() === "SUBURBIA" ? "" : store.name.toUpperCase(),brand,rfc,nss,start,end};
+}
+
+export type EmergencyContact = { name: string; relationship: string; phone: string };
+export type EmergencyDossier = {
+  emergency_contacts: unknown[];
+  primary_emergency_contact_index: number | null;
+  updated_at: string;
+};
+export const EMPTY_EMERGENCY: EmergencyContact = {name:"",relationship:"",phone:""};
+export function validateEmergency(input: unknown): EmergencyContact {
+  const v = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const name = clean(v.name), relationship = clean(v.relationship);
+  const rawPhone = clean(v.phone);
+  const phone = rawPhone.replace(/[\s().-]/g,"");
+  // Helvetica WinAnsi text: Spanish letters, spaces, and ordinary name punctuation.
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ.'’-]+(?: [A-Za-zÀ-ÖØ-öø-ÿ.'’-]+)+$/.test(name) || name.length > 70)
+    throw new Error("Captura el nombre completo del contacto de emergencia.");
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ.'’/-]+(?: [A-Za-zÀ-ÖØ-öø-ÿ.'’/-]+)*$/.test(relationship) || relationship.length > 25)
+    throw new Error("Captura el parentesco del contacto de emergencia.");
+  if (!/^(?:\+52)?[0-9]{10}$/.test(phone) || /^(?:\+52)?([0-9])\1{9}$/.test(phone))
+    throw new Error("Captura un teléfono de emergencia mexicano válido de 10 dígitos (opcional +52).");
+  return {name,relationship,phone:phone.replace(/^\+52/,"")};
+}
+export function dossierContact(dossier: EmergencyDossier | null) {
+  const contacts = dossier?.emergency_contacts;
+  const index = dossier?.primary_emergency_contact_index;
+  const raw = Array.isArray(contacts) && typeof index === "number" && Number.isInteger(index) && index >= 0 ? contacts[index] : null;
+  const entry = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string,unknown> : null;
+  const draft = entry ? {name:clean(entry.nombre),relationship:clean(entry.parentesco),phone:clean(entry.telefono)} : {...EMPTY_EMERGENCY};
+  try {
+    const contact = validateEmergency(draft);
+    return {contact, complete:entry?.status==="AVAILABLE"};
+  } catch {return {contact:draft,complete:false};}
+}
+export function emergencyDossierUpdate(dossier: EmergencyDossier | null, contact: EmergencyContact) {
+  const contacts = Array.isArray(dossier?.emergency_contacts) ? [...dossier.emergency_contacts] : [];
+  const previousIndex = dossier?.primary_emergency_contact_index;
+  const index = typeof previousIndex === "number" && Number.isInteger(previousIndex) && previousIndex >= 0 && previousIndex < contacts.length ? previousIndex : contacts.length;
+  const previous = contacts[index];
+  const entry = previous && typeof previous === "object" && !Array.isArray(previous) ? previous as Record<string,unknown> : {};
+  contacts[index] = {...entry,nombre:contact.name,parentesco:contact.relationship,telefono:contact.phone,status:"AVAILABLE",source:"EDVA_CONTROL_CREDENTIAL_MANUAL"};
+  return {emergency_contacts:contacts,primary_emergency_contact_index:index};
 }
