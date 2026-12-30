@@ -56,7 +56,9 @@ export function credentialFields(p: CredentialProfile, store: CredentialStore, i
   if (!dateValid(start) || !dateValid(end) || end < start) throw new Error("Revisa las fechas de ingreso y vigencia de la credencial.");
   const brand = (clean(store.brand_name) || clean(input.brand)).toUpperCase();
   if (!brand || brand.length > 70 || !clean(store.name) || store.name.length > 100) throw new Error("Completa marca y unidad de la credencial.");
-  return {firstLine,secondLine,role,storeName:clean(store.chain_name).toUpperCase() === "SUBURBIA" ? "" : store.name.toUpperCase(),brand,rfc,nss,start,end};
+  // Keep the selected active assignment for validation and brand lookup only.
+  // The unified credential never prints a store, regardless of chain.
+  return {firstLine,secondLine,role,storeName:"",brand,rfc,nss,start,end};
 }
 
 export type EmergencyContact = { name: string; relationship: string; phone: string };
