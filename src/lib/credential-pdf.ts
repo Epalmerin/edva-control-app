@@ -1,8 +1,8 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage } from "pdf-lib";
-import { CARD_HEIGHT, CARD_WIDTH, formatCredentialDate, type CredentialFields } from "./credential-data";
+import { CARD_HEIGHT, CARD_WIDTH, formatCredentialDate, type EmergencyContact, type CredentialFields } from "./credential-data";
 import { CREDENTIAL_LOGO, CREDENTIAL_REPSE_QR } from "./credential-assets";
 
-export async function renderCredentialPDF(fields: CredentialFields, photoBytes: Uint8Array): Promise<Uint8Array> {
+export async function renderCredentialPDF(fields: CredentialFields, photoBytes: Uint8Array, emergency: EmergencyContact): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.setTitle("Credencial EDVA"); doc.setAuthor("EDVA Publicidad"); doc.setCreator("EDVA Control App");
   const page = doc.addPage([612,792]);
@@ -42,17 +42,26 @@ export async function renderCredentialPDF(fields: CredentialFields, photoBytes: 
   text(10,132,205,fields.role,10,bold,red,true);
   text(8,111,209,fields.firstLine,16,bold,ink,true);
   text(8,92,209,fields.secondLine,16,bold,ink,true);
-  text(8,72,209,fields.storeName,10,bold,grey,true);
-  round(12,15,201,36,red,6); text(12,30,201,"PERSONAL EXTERNO",12,bold,white,true);
-  round(238,303,199,47,ink,7); company(233,332,white);
-  round(238,253,199,43,white,6); label(247,284,90,"INGRESO",formatCredentialDate(fields.start)); label(344,284,85,"VIGENCIA",formatCredentialDate(fields.end));
-  round(238,204,199,43,white,6); label(247,235,93,"RFC",fields.rfc); label(344,235,85,"IMSS / NSS",fields.nss);
-  text(243,188,195,"No. DE ACUERDO",7.1,bold,grey);
-  text(243,176,195,"STPS/UTD/DGIFT/ACR20260/2026",8.8,bold);
-  text(243,161,195,"No. DE FOLIO DE INGRESO: 43104",8.3);
-  round(282,48,110,110,white,4); img(qr,287,53,100,100);
-  text(238,41,199,"CÓDIGO DE VERIFICACIÓN",7.5,bold,grey,true);
-  text(238,22,199,"NAUCALPAN, ESTADO DE MÉXICO",7.9,regular,ink,true);
-  text(238,10,199,"TEL. 55 53955413",8.4,bold,ink,true);
+  if (fields.storeName) text(8,80,209,fields.storeName,9.2,bold,grey,true);
+  text(8,69,209,"No. DE FOLIO DE INGRESO: 43104",9,bold,ink,true);
+  text(8,58,209,"No. DE ACUERDO REPSE",8.2,bold,grey,true);
+  text(8,45,209,"STPS/UTD/DGIFT/ACR20260/2026",10.3,bold,ink,true);
+  round(12,10,201,27,red,6); text(12,19,201,"PERSONAL EXTERNO",11.5,bold,white,true);
+  round(238,314,199,36,ink,7); company(233,337,white);
+  round(238,279,199,29,white,5); label(247,299,90,"INGRESO",formatCredentialDate(fields.start)); label(344,299,85,"VIGENCIA",formatCredentialDate(fields.end));
+  round(238,244,199,29,white,5); label(247,264,93,"RFC",fields.rfc); label(344,264,85,"IMSS / NSS",fields.nss);
+  round(238,163,199,71,white,5);
+  text(246,222,183,"CONTACTO DE EMERGENCIA",9.1,bold,red,true);
+  text(246,209,183,"Nombre completo",7.7,bold,grey);
+  text(246,184,87,"Parentesco",7.7,bold,grey);
+  text(344,184,85,"Teléfono",7.7,bold,grey);
+  // Print emergency data directly, no editable boxes.
+  text(246,195,183,emergency.name,10.2,bold,ink);
+  text(246,170,90,emergency.relationship,10.2,bold,ink);
+  text(344,170,85,emergency.phone,10.2,bold,ink);
+  round(282,37,110,110,white,4); img(qr,287,42,100,100);
+  text(238,29,199,"CÓDIGO DE VERIFICACIÓN",7.5,bold,grey,true);
+  text(238,17,199,"NAUCALPAN, ESTADO DE MÉXICO",7.9,regular,ink,true);
+  text(238,6,199,"TEL. 55 53955413",8.4,bold,ink,true);
   return doc.save({useObjectStreams:false});
 }
