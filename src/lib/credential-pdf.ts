@@ -42,7 +42,7 @@ export async function renderCredentialPDF(fields: CredentialFields, photoBytes: 
   text(10,132,205,fields.role,10,bold,red,true);
   text(8,111,209,fields.firstLine,16,bold,ink,true);
   text(8,92,209,fields.secondLine,16,bold,ink,true);
-  if (fields.storeName) text(8,80,209,fields.storeName,9.2,bold,grey,true);
+  // Store names are intentionally omitted for all credentials, including legacy inputs.
   text(8,69,209,"No. DE FOLIO DE INGRESO: 43104",9,bold,ink,true);
   text(8,58,209,"No. DE ACUERDO REPSE",8.2,bold,grey,true);
   text(8,45,209,"STPS/UTD/DGIFT/ACR20260/2026",10.3,bold,ink,true);

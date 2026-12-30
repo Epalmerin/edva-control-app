@@ -5,7 +5,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const Module=require("node:module");
 const ts=require("typescript");
-const {PDFDocument}=require("pdf-lib");
+const {PDFDocument,PDFArray,PDFRawStream,decodePDFRawStream}=require("pdf-lib");
 const dir=path.resolve(__dirname,"..");
 process.env.NEXT_PUBLIC_SUPABASE_URL="https://example.supabase.co";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY="fake-public-key";
@@ -24,6 +24,14 @@ function load(rel,overrides={}){
 }
 const helper=load("src/lib/credential-data.ts");
 const pdf=load("src/lib/credential-pdf.ts");
+async function printedText(bytes){
+ const doc=await PDFDocument.load(bytes); const contents=doc.getPage(0).node.Contents();
+ const entries=contents instanceof PDFArray?contents.asArray():[contents];
+ return entries.map(entry=>{const stream=doc.context.lookup(entry,PDFRawStream);const raw=Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");return Array.from(raw.matchAll(/<([0-9a-f]+)>\s+Tj/gim),m=>Buffer.from(m[1],"hex").toString("latin1")).join("\n");}).join("\n");
+}
+function assertUnifiedPDFText(text){
+ for(const expected of ["EDVA PUBLICIDAD SA DE CV","MARCA RESTONIC","ANA","43104","STPS/UTD/DGIFT/ACR20260/2026","CONTACTO DE EMERGENCIA","PERSONA DE PRUEBA","5512345678","01/01/2027","31/12/2027"])assert.ok(text.includes(expected),"Missing printed field: "+expected);
+}
 function client(state){
  const chain=(table)=>{let filters={},write;const result=()=>table==="employee_dossiers"?write?(state.conflict?{data:null,error:null}:{data:{updated_at:updatedAt},error:null}):{data:state.noDossier?null:state.dossier||dossier,error:state.dossierError||null}:table==="employee_store_assignments"?{data:state.stores||[{stores:store}],error:null}:filters.id===actor?{data:{role:state.role,active:state.active},error:null}:filters.id===id?{data:state.missing?null:state.profile||profile,error:null}:{data:[{id,name:profile.name}],error:null};
  const q={update(v){state.write=v;write=true;return q},insert(v){state.write=v;write=true;return q},select(){return q},eq(k,v){filters[k]=v;return q},order(){return Promise.resolve(result())},single(){return Promise.resolve(result())},maybeSingle(){return Promise.resolve(result())},returns(){return Promise.resolve(result())},then(res,rej){return Promise.resolve(result()).then(res,rej)}};return q;};
@@ -47,7 +55,7 @@ for (const method of ["GET","POST","PATCH"]) {
 }
 for(const role of ["ADMIN","RH"]){
  test(role+" can read list and assigned details",async()=>{let s=state({role});let r=await route(s).GET(request());assert.equal(r.status,200);assert.equal((await r.json()).employees[0].id,id);s=state({role});r=await route(s).GET(request("GET",{detail:true}));assert.equal(r.status,200);const b=await r.json();assert.equal(b.employee.rfc,profile.rfc);assert.equal(b.stores[0].id,storeId);assert.deepEqual(b.emergency.contact,contact);assert.equal(b.emergency.complete,true);assert.match(r.headers.get("cache-control"),/no-store/);});
- test(role+" generates one letter-size PDF with authorized assignment",async()=>{const s=state({role});const r=await route(s).POST(request("POST"));assert.equal(r.status,200);assert.match(r.headers.get("content-type"),/application\/pdf/);assert.match(r.headers.get("cache-control"),/no-store/);const bytes=new Uint8Array(await r.arrayBuffer());const doc=await PDFDocument.load(bytes);assert.equal(doc.getPageCount(),1);assert.deepEqual(doc.getPage(0).getSize(),{width:612,height:792});assert.ok(bytes.length>1000);if(process.env.CREDENTIAL_TEST_PDF&&role==="ADMIN")fs.writeFileSync(process.env.CREDENTIAL_TEST_PDF,bytes);});
+ test(role+" generates one letter-size PDF with authorized assignment",async()=>{const s=state({role});const r=await route(s).POST(request("POST"));assert.equal(r.status,200);assert.match(r.headers.get("content-type"),/application\/pdf/);assert.match(r.headers.get("cache-control"),/no-store/);const bytes=new Uint8Array(await r.arrayBuffer());const doc=await PDFDocument.load(bytes);assert.equal(doc.getPageCount(),1);assert.deepEqual(doc.getPage(0).getSize(),{width:612,height:792});assert.ok(bytes.length>1000);const text=await printedText(bytes);assertUnifiedPDFText(text);assert.ok(!text.includes(store.name));if(process.env.CREDENTIAL_TEST_PDF&&role==="ADMIN")fs.writeFileSync(process.env.CREDENTIAL_TEST_PDF,bytes);});
 }
 test("unassigned store rejected",async()=>{const s=state();const r=await route(s).POST(request("POST",{storeId:"00000000-0000-4000-8000-000000000099"}));assert.equal(r.status,400);});
 test("inactive/missing employee rejected",async()=>{const s=state({missing:true});const r=await route(s).POST(request("POST"));assert.equal(r.status,404);});
@@ -65,7 +73,8 @@ test("new dossier saved without inventing other details",async()=>{const s=state
 test("invalid contact and forged revision rejected",async()=>{let s=state();assert.equal((await route(s).PATCH(request("PATCH",{contact:{name:"PRUEBA",relationship:"",phone:"1111111111"}}))).status,400);assert.equal(s.write,undefined);s=state();assert.equal((await route(s).PATCH(request("PATCH",{updatedAt:"outdated"}))).status,409);assert.equal(s.write,undefined);});
 test("unconfirmed and missing emergency contacts cannot produce PDF",async()=>{for(const s of [state({noDossier:true}),state({dossier:{...dossier,primary_emergency_contact_index:null}}),state({dossier:{...dossier,emergency_contacts:[{...dossier.emergency_contacts[0],status:"NEEDS_CONFIRMATION"}]}})])assert.equal((await route(s).POST(request("POST"))).status,400);});
 test("concurrent edit blocks PDF and contact overwrite",async()=>{assert.equal((await route(state()).POST(request("POST",{emergencyUpdatedAt:"stale"}))).status,409);assert.equal((await route(state({conflict:true})).PATCH(request("PATCH"))).status,409);});
-test("Suburbia omits store name; all other chains retain it",()=>{assert.equal(helper.credentialFields(profile,{...store,chain_name:"SUBURBIA"},base).storeName,"");assert.equal(helper.credentialFields(profile,store,base).storeName,store.name);});
+test("all chains omit printable store; supplied store name cannot override",()=>{for(const chain_name of ["SUBURBIA","SEARS","LIVERPOOL","WALMART","OTRA",null]){const f=helper.credentialFields(profile,{...store,chain_name},{...base,storeName:"NOMBRE INVENTADO"});assert.equal(f.storeName,"");assert.equal(f.brand,store.brand_name);}});
+test("renderer ignores legacy nonempty storeName in every printed credential",async()=>{const bytes=await pdf.renderCredentialPDF({...helper.credentialFields(profile,store,base),storeName:"TIENDA LEGACY NO IMPRIMIR"},new Uint8Array(photo),contact);const text=await printedText(bytes);assertUnifiedPDFText(text);assert.ok(!text.includes("TIENDA LEGACY NO IMPRIMIR"));});
 test("dossier read failure is not treated as missing",async()=>{const s=state({dossierError:true});assert.equal((await route(s).GET(request("GET",{detail:true}))).status,500);assert.equal((await route(s).PATCH(request("PATCH"))).status,500);assert.equal(s.write,undefined);});
 test("ambiguous primary adds explicit contact without removing candidates",()=>{const d={...dossier,primary_emergency_contact_index:null};const update=helper.emergencyDossierUpdate(d,contact);assert.equal(update.primary_emergency_contact_index,2);assert.deepEqual(update.emergency_contacts.slice(0,2),d.emergency_contacts);});
-test("Suburbia actual PDF",async()=>{const s=state({stores:[{stores:{...store,chain_name:"SUBURBIA",name:"SUBURBIA PRUEBA"}}]});const r=await route(s).POST(request("POST"));assert.equal(r.status,200);if(process.env.CREDENTIAL_SUBURBIA_TEST_PDF)fs.writeFileSync(process.env.CREDENTIAL_SUBURBIA_TEST_PDF,new Uint8Array(await r.arrayBuffer()));});
+test("Suburbia actual PDF",async()=>{const s=state({stores:[{stores:{...store,chain_name:"SUBURBIA",name:"SUBURBIA PRUEBA"}}]});const r=await route(s).POST(request("POST"));assert.equal(r.status,200);const bytes=new Uint8Array(await r.arrayBuffer());const text=await printedText(bytes);assertUnifiedPDFText(text);assert.ok(!text.includes("SUBURBIA PRUEBA"));if(process.env.CREDENTIAL_SUBURBIA_TEST_PDF)fs.writeFileSync(process.env.CREDENTIAL_SUBURBIA_TEST_PDF,bytes);});
